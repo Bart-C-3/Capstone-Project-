@@ -230,3 +230,43 @@ The 4 template fallbacks had:
 - a wrong "last 90 days" value.
 
 The faithfulness tests are unchanged: top periods beat random ones 20/20, and top features beat random ones 20/20.
+
+## Hard cases: borderline flags and false alarms (narrator v2.3)
+
+Until now, only the 20 most confident flags had been explained, and all were real thieves at a score of about 0.99. `12_explain_hybrid.py --select borderline|false_alarms` explains:
+- **borderline:** the 20 flags closest to the decision threshold (score about 0.41);
+- **false alarms:** 20 randomly chosen flagged customers who are really honest. This uses the true label, for evaluation only.
+
+**What went wrong first (v2.2, Qwen).** The numbers were right, but the wording overstated weak cases:
+- "flagged … with 41% certainty";
+- trivial "warning signs" ("use on Tuesdays was 102.53% of usual vs 99.3%");
+- "suspicious periods" where nothing changed ("6.34 kWh a day, more than their usual 6.08");
+- invented judgements ("indicating a high risk").
+
+For borderline flags, hiding the named periods beat hiding random periods only 55% of the time. The periods were not reliable evidence there.
+
+**Changes (v2.3):**
+- **Flag strength.** Each flag is called weak (score < 0.6), moderate (0.6–0.8) or strong (≥ 0.8), with how often such flags were real theft on the validation customers (`14_` saves this):
+  - weak: 53%
+  - moderate: 74%
+  - strong: 90%
+  The text says, e.g., "only a weak flag with a score of 42%. In past checks, about 5 in 10 flags this weak were real theft." The validation set is 50/50; in real use, with fewer thieves, these rates would be lower.
+- **Warning signs** are only values outside the middle 80% of honest customers. If there are none, the text says no single measurement stands out.
+- **The suspicious period** is only named if hiding it moves the LSTM's score clearly (log-odds ≥ 0.3) and at least 3× more than a typical 4-week window. Otherwise the text says no single time period stands out.
+- **New checks:**
+  - the text must state the flag's strength, and must not call it a different strength;
+  - overclaiming words are rejected ("high risk", "clearly", "certainty", "proves", …);
+  - months need their year;
+  - an actual on-site check must be recommended (a bug let "In past checks…" count as one).
+
+**Results (Qwen2.5-1.5B, 20 customers per group, CPU):**
+
+| Group | Real thieves | Written by Qwen | First try passes | Readability | Periods: top > random | Features: top > random |
+|---|---|---|---|---|---|---|
+| Most confident | 20/20 | 18/20 | 90% | 76 | 20/20 | 20/20 |
+| Borderline | 5/20 | 16/20 | 75% | 77 | 11/20 | 20/20 |
+| False alarms | 0/20 | 19/20 | 95% | 77 | 14/20 | 20/20 |
+
+Every kept text ends with a full sentence, states the flag strength and recommends an on-site check. Results are in `results/hard_cases_qwen/`.
+
+**Limitation.** A false alarm with a strong score (e.g. 0.92) is still described as a strong flag, because the explanation can only report what the detector saw. It does say that about 1 in 10 strong flags is not theft, and that the warning signs are not proof.

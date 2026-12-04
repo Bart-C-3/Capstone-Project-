@@ -75,6 +75,9 @@ WINDOW_DAYS = 28
 TOP_PERIODS = 3
 SEED = 42
 OVERALL_KEY = "customer's overall average daily use (kWh)"
+# A period is only called "suspicious" if hiding it lowers the LSTM's theft log-odds by this much.
+CLEAR_PERIOD_LOGODDS = 0.3
+CLEAR_PERIOD_RATIO = 3.0
 
 
 def load_v2():
@@ -174,6 +177,9 @@ def occlusion_periods(scorer, x, m, base_prob, dates, window=WINDOW_DAYS):
         periods.append({
             "start_date": str(dates[s].date()), "end_date": str(dates[s + window - 1].date()),
             "lstm_theft_probability_if_period_looked_normal": float(occ[k]),
+            "lstm_logodds_drop_if_period_looked_normal": float(drops[k]),
+            # how much hiding a typical 4-week window moves the score, for comparison
+            "typical_logodds_drop_of_any_period": float(np.median(np.abs(drops))),
             "average daily use in this period (kWh)": float(seg.mean()),
             OVERALL_KEY: float(x.mean()),
             "missing readings in this period (days)": int(m[s:s + window].sum()),
@@ -212,13 +218,16 @@ class FeatureModel:
         it = self.cfg.get("best_iteration") or None
         return self.booster.predict(self.frame(feats_list), num_iteration=it)
 
-    def evidence(self, feats, contrib, n_theft=4, n_normal=2):
+    def evidence(self, feats, contrib, n_theft=6, n_normal=2):
         order = np.argsort(-contrib)
         def item(k):
             name = self.names[k]
+            pct = percentile_vs_normal(feats[name], self.base[name].to_numpy())
             return {"feature": name, "customer_value": feats[name],
                     "typical_normal_customer_value": float(self.medians[name]),
-                    "percentile_among_normal_customers": percentile_vs_normal(feats[name], self.base[name].to_numpy())}
+                    "percentile_among_normal_customers": pct,
+                    # only values outside the middle 80% of honest customers count as warning signs
+                    "unusual": bool(pct <= 10 or pct >= 90)}
         toward_theft = [item(k) for k in order[:n_theft] if contrib[k] > 0]
         toward_normal = [item(k) for k in order[::-1][:n_normal] if contrib[k] < 0]
         return toward_theft, toward_normal, order
@@ -253,7 +262,22 @@ def r(v, nd=2):
     return v
 
 
-def build_evidence(cid, prob, threshold, feats, base, periods, ensemble=None):
+def _period_is_clear(p):
+    """The top window must move the LSTM's score clearly, and far more than a typical window does."""
+    drop = p.get("lstm_logodds_drop_if_period_looked_normal", 1.0)
+    typical = p.get("typical_logodds_drop_of_any_period", 0.0)
+    return drop >= CLEAR_PERIOD_LOGODDS and drop >= CLEAR_PERIOD_RATIO * typical
+
+
+def strength_of(prob, bands):
+    """(name, validation theft rate) of the strength band this score falls in."""
+    for b in bands or []:
+        if b["low"] <= prob < b["high"] or (b["high"] >= 1.0 and prob >= b["low"]):
+            return b["name"], b["validation_theft_rate"]
+    return None, None
+
+
+def build_evidence(cid, prob, threshold, feats, base, periods, ensemble=None, strength=None):
     """ensemble: None (LSTM only) or dict with lstm/gbm probabilities and feature evidence."""
     comparisons = []
     for name, val in feats.items():
@@ -272,7 +296,12 @@ def build_evidence(cid, prob, threshold, feats, base, periods, ensemble=None):
         "theft_probability": prob,
         "decision_threshold": threshold,
         "suspicious_periods": periods,
+        "clear_suspicious_period": bool(periods and _period_is_clear(periods[0])),
     }
+    if strength and strength[0] and prob >= threshold:
+        ev["flag_strength"] = strength[0]
+        if strength[1] is not None:
+            ev["past_flags_in_10_that_were_theft"] = int(round(strength[1] * 10))
     if ensemble is None:
         ev["comparison_with_normal_customers"] = comparisons[:5]
     else:
@@ -301,8 +330,8 @@ SHORT_NAMES = {
     "longest run of zero-use days": ("longest run of days with no use", "days"),
     "missing meter readings (days)": ("missing meter readings", "days"),
     "largest one-day drop in use (kWh)": ("biggest drop in use from one day to the next", "kWh"),
-    "similarity of each day to the day before (correlation)": ("how similar each day is to the day before", ""),
-    "similarity of each day to the same day a week before (correlation)": ("how similar each day is to the same day a week before", ""),
+    "similarity of each day to the day before (correlation)": ("day-to-day similarity score", ""),
+    "similarity of each day to the same day a week before (correlation)": ("week-to-week similarity score", ""),
     "change in use per year (% of average)": ("yearly change in use, as a % of their average", "%"),
     "average daily use in the last 90 days (kWh)": ("average daily use in the last 90 days", "kWh"),
     "use in the last 90 days compared with own average (%)": ("use in the last 90 days, as a % of their usual use", "%"),
@@ -334,7 +363,7 @@ def fmt(value, unit):
 def warning_signs(ev, k=3):
     """(plain name, customer value, typical value, unit) for the top theft-side features."""
     if "features_that_pushed_toward_theft" in ev:
-        items = ev["features_that_pushed_toward_theft"]
+        items = [c for c in ev["features_that_pushed_toward_theft"] if c.get("unusual", True)]
     else:
         items = [c for c in ev.get("comparison_with_normal_customers", []) if c.get("unusual")]
     out = []
@@ -357,15 +386,28 @@ def evidence_facts(ev):
     pct = round(ev["theft_probability"] * 100)
     flagged = ev["decision"].startswith("flagged")
     facts = [("The detector flagged this customer as a possible electricity thief." if flagged
-              else "The detector did not flag this customer."),
-             f"The detector is {pct}% sure."]
-    if ev.get("suspicious_periods"):
+              else "The detector did not flag this customer.")]
+    if ev.get("flag_strength"):
+        s = ev["flag_strength"]
+        facts.append(f"This is a {s} flag (score {pct}%).")
+        if "past_flags_in_10_that_were_theft" in ev:
+            facts.append(f"In past checks, about {ev['past_flags_in_10_that_were_theft']} in 10 flags this "
+                         f"{s} were real theft.")
+    else:
+        facts.append(f"The detector is {pct}% sure.")
+    if ev.get("suspicious_periods") and not ev.get("clear_suspicious_period", True):
+        facts.append("No single time period stands out.")
+    elif ev.get("suspicious_periods"):
         p = ev["suspicious_periods"][0]
         facts.append(f"The most suspicious time was {p['start_date']} to {p['end_date']}.")
         a, b = p["average daily use in this period (kWh)"], p[OVERALL_KEY]
         facts.append(f"In that time the customer used {a} kWh a day. "
                      f"That is {_more_less(a, b, 'more', 'less')} than their usual {b} kWh a day.")
-    for name, cust, typ, unit in warning_signs(ev):
+    signs = warning_signs(ev)
+    if not signs:
+        facts.append("No single measurement is far from a typical honest customer; "
+                     "the flag comes from many small differences.")
+    for name, cust, typ, unit in signs:
         facts.append(f"Warning sign: {name} is {fmt(cust, unit)} for this customer. That is "
                      f"{_more_less(cust, typ, 'higher', 'lower')} than a typical honest customer, "
                      f"who has {fmt(typ, unit)}.")
@@ -391,6 +433,8 @@ BANNED = [
     (r"\blstm\b|\blightgbm\b|\bshap\b|\blog-odds\b|\bcorrelation\b|\bcoefficient\b", "uses a technical term"),
     (r"kwh in a row|\bwent \d[\d.,]* kwh|kwh[^.]{0,30}without using", "describes kWh as a run of days"),
     (r"\bused [\d.,]+ days\b|\blast (?!90 days)[\d.,]+ days\b", "mixes up days and usage"),
+    (r"\bhigh risk\b|\bclearly\b|\bdefinitely\b|\bcertain(ty|ly)?\b|\bproves?\b|\bobvious(ly)?\b|"
+     r"\bconfirms? (the )?theft\b", "overstates the evidence"),
 ]
 COMPARE_RE = re.compile(r"\b(?:(more|higher|greater|larger|bigger|less|lower|smaller|fewer)\s+than"
                         r"|(exceed\w*|above|below))\b")
@@ -573,6 +617,9 @@ def label_problems(text, ev):
                     probs.append(f"gives a value for {mm.group(1)} {mm.group(2)}, which is not in the evidence")
                 elif not _close(ns[0], [feats[name][0]]):
                     probs.append(f"gives {ns[0]}% for {mm.group(1)} {mm.group(2)}, but the evidence says {feats[name][0]}")
+        for mm in re.finditer(r"\b(" + "|".join(MONTHS) + r")\b(?!\s+\d)", low):
+            if "%" in low[mm.end():]:
+                probs.append(f"names {mm.group(1)} without its year")
         # a number credited to "a typical honest customer" must be the typical value
         for pat in (r"(\d[\d,]*(?:\.\d+)?)\s*(?:kwh|%|days)?\s+(?:of|for)\s+(?:a|an)\s+(?:typical\s+)?honest customer",
                     r"honest customer(?:'s|s')?\s+(?:\w+\s+){0,3}?(?:of\s+)?(\d[\d,]*(?:\.\d+)?)",
@@ -625,7 +672,7 @@ def check_text(text, evidence):
     """Return a list of problems (empty list = passes)."""
     problems = []
     ev_json = json.dumps(evidence)
-    allowed = numbers_in(evidence) | {1.0, 2.0, 3.0, 2014.0, 2015.0, 2016.0}
+    allowed = numbers_in(evidence) | {1.0, 2.0, 3.0, 10.0, 2014.0, 2015.0, 2016.0}
     for date in DATE_RE.findall(text):
         if date not in ev_json:
             problems.append(f"date not in evidence: {date}")
@@ -648,19 +695,27 @@ def check_text(text, evidence):
     problems += label_problems(text, evidence)
     # Must carry the key evidence, not just generic words.
     periods = evidence.get("suspicious_periods") or []
-    if periods and not mentions_period(text, evidence):
+    if periods and evidence.get("clear_suspicious_period", True) and not mentions_period(text, evidence):
         problems.append("does not mention the most suspicious period (with its year)")
     signs = warning_signs(evidence)
     if signs and not any(re.search(rf"(?<![\d.]){re.escape(str(c))}(?![\d])", text) for _, c, _, _ in signs):
         problems.append("does not mention any warning sign value")
-    if not re.search(r"\b(inspect\w*|check\w*|visit\w*|confirm\w*)\b", low):
+    s = evidence.get("flag_strength")
+    if s:
+        if not re.search(rf"\b{s}\b", low):
+            problems.append(f"does not say this is a {s} flag")
+        for other in {"weak", "moderate", "strong"} - {s}:
+            if re.search(rf"\b{other} (flag|signal|case)\b", low):
+                problems.append(f"calls a {s} flag {other}")
+    # must recommend an actual on-site check ("past checks" in the strength sentence does not count)
+    if not re.search(r"\bon[- ]site\b|\b(inspect\w*|visit\w*)\b|\bcheck\w* (the |their )?meter\b", low):
         problems.append("does not recommend an on-site check")
     if not text.rstrip().endswith((".", "!", "?")):
         problems.append("stops mid-sentence")
     n_words = len(text.split())
     if n_words < 25:
         problems.append("too short")
-    if n_words > 160:
+    if n_words > 190:
         problems.append("too long")
     return problems
 
@@ -675,7 +730,8 @@ def template_writer(ev):
 
 EXAMPLE_FACTS = [
     "The detector flagged this customer as a possible electricity thief.",
-    "The detector is 97% sure.",
+    "This is a strong flag (score 97%).",
+    "In past checks, about 9 in 10 flags this strong were real theft.",
     "The most suspicious time was 2015-03-04 to 2015-03-31.",
     "In that time the customer used 3.2 kWh a day. That is much less than their usual 14.6 kWh a day.",
     "Warning sign: highest daily use is 96.4 kWh for this customer. That is much higher than a typical "
@@ -685,16 +741,33 @@ EXAMPLE_FACTS = [
     "These are warning signs, not proof. Someone should check the meter on site.",
 ]
 EXAMPLE_ANSWER = (
-    "This customer has been flagged as a possible electricity thief, and the system is 97% sure. "
+    "This customer has been flagged as a possible electricity thief. It is a strong flag with a score of 97%, "
+    "and in past checks about 9 in 10 flags this strong were real theft. "
     "From 2015-03-04 to 2015-03-31 they used 3.2 kWh a day, much less than their usual 14.6 kWh. "
     "Their highest daily use was 96.4 kWh, much higher than the 18.3 kWh of a typical honest customer. "
     "In the last 90 days they used 9.1 kWh a day, higher than the 6.2 kWh of a typical honest customer. "
     "These are warning signs, not proof, so someone should check the meter on site."
 )
+EXAMPLE_FACTS_WEAK = [
+    "The detector flagged this customer as a possible electricity thief.",
+    "This is a weak flag (score 44%).",
+    "In past checks, about 5 in 10 flags this weak were real theft.",
+    "No single time period stands out.",
+    "Warning sign: missing meter readings is 412.0 days for this customer. That is much higher than a "
+    "typical honest customer, who has 88.0 days.",
+    "These are warning signs, not proof. Someone should check the meter on site.",
+]
+EXAMPLE_ANSWER_WEAK = (
+    "This customer has been flagged as a possible electricity thief, but it is only a weak flag with a "
+    "score of 44%. In past checks, about 5 in 10 flags this weak were real theft. No single time period "
+    "stands out. The main warning sign is 412.0 days of missing meter readings, much higher than the "
+    "88.0 days of a typical honest customer. These are warning signs, not proof, so someone should check "
+    "the meter on site before drawing any conclusion."
+)
 SYSTEM_PROMPT = (
     "You write short notes for electricity inspectors who are not technical. "
     "Rewrite the facts you are given as one short paragraph of 4 to 6 plain sentences. "
-    "Rules: use only the facts given; copy every number exactly; write dates exactly as in the facts "
+    "Rules: use only the facts given; say how strong the flag is, in the words of the facts; copy every number exactly; write dates exactly as in the facts "
     "(for example 2015-03-04), never as words; copy the words "
     "'more', 'less', 'higher' and 'lower' from the facts and never change them; do not add any other "
     "information; do not calculate anything; do not explain how the detector works; do not use technical words; keep each "
@@ -720,7 +793,7 @@ class LLMWriter:
         # prints "Both max_new_tokens and max_length seem to have been set".
         gc = self.model.generation_config
         gc.max_length = None
-        gc.max_new_tokens = 200
+        gc.max_new_tokens = 260
         gc.do_sample = False
         gc.temperature = None
         gc.top_p = None
@@ -734,10 +807,13 @@ class LLMWriter:
             system += (" Your last answer was rejected for these reasons: " + "; ".join(feedback[:5]) +
                        ". Fix them. Stay closer to the wording of the facts.")
         facts = "\n".join(f"- {f}" for f in evidence_facts(ev))
-        example = "\n".join(f"- {f}" for f in EXAMPLE_FACTS)
+        ex1 = "\n".join(f"- {f}" for f in EXAMPLE_FACTS)
+        ex2 = "\n".join(f"- {f}" for f in EXAMPLE_FACTS_WEAK)
         msgs = [{"role": "system", "content": system},
-                {"role": "user", "content": "Facts:\n" + example},
+                {"role": "user", "content": "Facts:\n" + ex1},
                 {"role": "assistant", "content": EXAMPLE_ANSWER},
+                {"role": "user", "content": "Facts:\n" + ex2},
+                {"role": "assistant", "content": EXAMPLE_ANSWER_WEAK},
                 {"role": "user", "content": "Facts:\n" + facts}]
         # return_dict=True gives the same dict (input_ids + attention_mask) in old and new
         # transformers versions; newer versions return a dict even without it.
@@ -827,7 +903,11 @@ def main():
     ap.add_argument("--source", choices=["raw", "imputed"], default=None,
                     help="data the run was trained on (default: read from the run folder path)")
     ap.add_argument("--data", default=None)
-    ap.add_argument("--top-n", type=int, default=20, help="explain the N most confident flagged test customers")
+    ap.add_argument("--top-n", type=int, default=20, help="how many flagged test customers to explain")
+    ap.add_argument("--select", choices=["top", "borderline", "false_alarms"], default="top",
+                    help="top: most confident flags; borderline: flags closest to the threshold; "
+                         "false_alarms: random flagged customers who are really honest (uses the true label, "
+                         "for evaluation only)")
     ap.add_argument("--customer-id", default=None)
     ap.add_argument("--no-llm", action="store_true", help="use the template writer only")
     ap.add_argument("--llm-id", default=LLM_ID)
@@ -875,7 +955,13 @@ def main():
         chosen = [args.customer_id]
     else:
         flagged = preds[preds.theft_probability >= threshold]
-        chosen = flagged.sort_values("theft_probability", ascending=False).CONS_NO.head(args.top_n).tolist()
+        if args.select == "top":
+            chosen = flagged.sort_values("theft_probability", ascending=False).CONS_NO.head(args.top_n).tolist()
+        elif args.select == "borderline":
+            chosen = flagged.sort_values("theft_probability").CONS_NO.head(args.top_n).tolist()
+        else:
+            fa = flagged[flagged.true_label == 0]
+            chosen = fa.sample(n=min(args.top_n, len(fa)), random_state=SEED).CONS_NO.tolist()
     print(f"Explaining {len(chosen)} customer(s); threshold {threshold:.3f}")
 
     llm = None
@@ -885,7 +971,7 @@ def main():
         except Exception as e:   # no internet / no transformers: still produce faithful output
             print(f"[WARNING] could not load {args.llm_id} ({type(e).__name__}: {e}). Using the template writer.")
 
-    out_dir = run_dir / "explanations"
+    out_dir = run_dir / ("explanations" if args.select == "top" else f"explanations_{args.select}")
     (out_dir / "evidence").mkdir(parents=True, exist_ok=True)
     for old in (out_dir / "evidence").glob("*.json"):   # start clean so files match this run
         old.unlink()
@@ -910,7 +996,8 @@ def main():
             ft, fr = feature_deletion_test(fm, feats, order, rng)
             fdel_top.append(ft)
             fdel_rand.append(fr)
-        ev = build_evidence(cid, prob, threshold, readable_features(x, m), base, periods, ens)
+        strength = strength_of(prob, fm.cfg.get("strength_bands")) if fm is not None else None
+        ev = build_evidence(cid, prob, threshold, readable_features(x, m), base, periods, ens, strength)
         (out_dir / "evidence" / f"{cid}.json").write_text(json.dumps(ev, indent=2), encoding="utf-8")
         text, writer, attempts = narrate(ev, llm)
         dt, dr = deletion_test(scorer, x, m, p_lstm, starts, drops, rng)
@@ -928,7 +1015,8 @@ def main():
         for rec in records:
             f.write(json.dumps(rec) + "\n")
     with open(out_dir / "explanations.md", "w", encoding="utf-8") as f:
-        f.write(f"# Theft flags, explained ({'LSTM + LightGBM ensemble' if fm else 'LSTM'})\n\n")
+        f.write(f"# Theft flags, explained ({'LSTM + LightGBM ensemble' if fm else 'LSTM'}; "
+                f"selection: {args.select})\n\n")
         for rec in records:
             f.write(f"## {rec['CONS_NO']}  (p = {rec['theft_probability']}, true label {rec['true_label']}, "
                     f"written by {rec['writer']})\n\n{rec['explanation']}\n\n")

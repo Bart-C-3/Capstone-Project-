@@ -37,6 +37,8 @@ SEED = 42
 GBM_PARAMS = {"objective": "binary", "learning_rate": 0.03, "num_leaves": 31,
               "min_child_samples": 20, "feature_fraction": 0.7, "bagging_fraction": 0.8,
               "bagging_freq": 1, "verbose": -1, "seed": SEED}
+# Flag strength bands (ensemble score). Their real-theft rate is measured on VALIDATION.
+STRENGTH_BANDS = [("weak", 0.0, 0.6), ("moderate", 0.6, 0.8), ("strong", 0.8, 1.01)]
 DAYS = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"]
 
 
@@ -156,16 +158,33 @@ def main():
         print(f"{name:<9} valAUC={m['val_auc']:.3f}  test acc={m['accuracy']:.3f} F1={m['f1']:.3f} "
               f"AUC={m['auc']:.3f} MCC={m['mcc']:.3f}")
 
+    # How often flags of each strength were real theft, on the validation customers
+    thr_e = thresholds["ensemble"]
+    bands = []
+    for name, lo, hi in STRENGTH_BANDS:
+        sel = (e_va >= max(lo, thr_e)) & (e_va < hi)
+        n_flags = int(sel.sum())
+        rate = float(y[i_va][sel].mean()) if n_flags else None
+        bands.append({"name": name, "low": max(lo, thr_e), "high": min(hi, 1.0),
+                      "validation_flags": n_flags, "validation_theft_rate": rate})
+        print(f"  {name:<9} flags on validation: {n_flags:>4}  real theft: "
+              f"{'-' if rate is None else f'{100 * rate:.0f}%'}")
+
     model.save_model(str(out_dir / "gbm_model.txt"))
     (out_dir / "ensemble_config.json").write_text(json.dumps({
         "lstm_run": str(run_dir), "lstm_weight": LSTM_WEIGHT, "threshold": thresholds["ensemble"],
         "feature_names": list(F.columns), "best_iteration": int(model.best_iteration),
+        "strength_bands": bands,
     }, indent=2), encoding="utf-8")
     (out_dir / "ensemble_results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     pd.DataFrame({"CONS_NO": ids[i_te], "true_label": y[i_te], "lstm_probability": l_te,
                   "gbm_probability": g_te, "theft_probability": e_te,
                   "predicted_label": (e_te >= thresholds["ensemble"]).astype(int)}).to_csv(
         out_dir / "test_predictions.csv", index=False)
+    pd.DataFrame({"CONS_NO": ids[i_va], "true_label": y[i_va], "lstm_probability": l_va,
+                  "gbm_probability": g_va, "theft_probability": e_va,
+                  "predicted_label": (e_va >= thresholds["ensemble"]).astype(int)}).to_csv(
+        out_dir / "val_predictions.csv", index=False)
     print(f"Saved to {out_dir}")
 
     if not args.no_push:

@@ -1,0 +1,20 @@
+{
+  "customers_explained": 20,
+  "precision_of_explained_flags": 0.0,
+  "llm_used": true,
+  "llm_first_try_pass_rate": 0.95,
+  "final_text_from_llm": 19,
+  "final_text_from_template": 1,
+  "all_final_texts_pass_guardrails": true,
+  "mean_flesch_reading_ease": 76.96090559709361,
+  "deletion_test_mean_logodds_drop_top_periods": 1.0339784057865244,
+  "deletion_test_mean_logodds_drop_random_periods": 0.39411045957136287,
+  "deletion_test_top_beats_random_frac": 0.7,
+  "mode": "ensemble",
+  "llm_problem_counts": {
+    "gives 97.0 for 'missing meter readings', but the evidence says 738.0": 2
+  },
+  "feature_deletion_mean_logodds_drop_top3": 1.319216132203227,
+  "feature_deletion_mean_logodds_drop_random3": -0.012575879677539292,
+  "feature_deletion_top_beats_random_frac": 1.0
+}
