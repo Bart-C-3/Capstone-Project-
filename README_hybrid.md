@@ -197,3 +197,18 @@ Re-scoring the first tries on the 12 customers whose full evidence could be rebu
 Correct texts still pass: the template and a correctly written LLM-style text pass for all 40 test customers.
 
 **Recommended narrator: Qwen2.5-1.5B-Instruct** (`--llm-id Qwen/Qwen2.5-1.5B-Instruct`).
+
+### Qwen2.5-1.5B run in the cloud sandbox (narrator v2.2, CPU)
+
+Run on the sandbox's own trained model (run D) for its 20 most confident flags. The results are in `results/qwen_sandbox_run1/`.
+
+- **Writers:** Qwen wrote 11 of 20 texts; the template wrote 9. All 20 flags are real thieves. Every final text passes the checks.
+- **Accuracy:** all 11 kept Qwen texts were read by hand and are factually correct (right values, labels, directions and dates). Readability is about 71.
+- **Targeted retry works:** for 2 customers, Qwen's first try dropped the year from the dates and its second try fixed it.
+- **Why texts were rejected:**
+  - "significantly / far / much" for gaps under 25% (8 customers; Qwen repeats it even when told);
+  - the period written without its year;
+  - one wrong "last 90 days" value.
+- **Faithfulness:** the evidence tests hold. Hiding the top periods beats hiding random periods in 20/20 customers, and resetting the top features beats resetting random features in 20/20.
+
+A second run added a prompt rule ("only use 'significantly' where the fact says 'much'"). It kept fewer texts (9 of 20) and was reverted; its results are in `results/qwen_sandbox_run2_prompt_rule/`.
