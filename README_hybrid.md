@@ -1,24 +1,46 @@
-# Hybrid electricity theft detection: LSTM decides, LLM explains
+# Hybrid electricity theft detection: the detector decides, an LLM explains
 
-New scripts (put them in the project folder next to `repo_sync.py`, `imputed_data.csv` and `data/data.csv`):
+## Summary
 
-| Script | Step | What it does |
-|---|---|---|
-| `11_train_lstm_detector_v2.py` | 1–2 | Trains the LSTM detector, saves model, config, splits, predictions. `--ablation` runs the comparison table. |
-| `12_explain_hybrid.py` | 3–6 | For each flagged customer: evidence JSON (occlusion periods + comparison with normal customers) → TinyLlama writes the text → guardrails check every number/date → template fallback. Writes `explanation_eval.json`. |
-| `13_run_hybrid_pipeline.py` | 7 | Runs 11 then 12 with one command. |
-| `14_gbm_ensemble.py` | 1 | LightGBM on readable features, averaged with an LSTM run. **This ensemble is the decision-maker**; its model goes to `<lstm run>/ensemble/`. |
+- **Detector (decision-maker):** a weekly CNN-LSTM averaged with LightGBM on readable features. On held-out real customers (50/50, 5 seeds) it scores **F1 0.764 ± 0.027, AUC 0.851 ± 0.014, accuracy 0.764 ± 0.021**. It beats the CNN-LSTM alone in all 5 seeds. The original v1 LSTM predicted "theft" for everyone (F1 0.667, accuracy 0.500).
+- **Paper's 97%:** reproduced (F1 0.937) by copying its protocol, which oversamples *before* splitting, so most test thieves are synthetic copies of training thieves. On a fair split the same model scores F1 0.73. See "Why the paper reports 97%".
+- **Explanations:** an LLM (default **Qwen2.5-1.5B-Instruct**) rewrites an evidence summary as plain English.
+  - The evidence: the LSTM's most influential 4-week period, the unusual features behind LightGBM's score, and the flag's strength with its past hit rate.
+  - Guardrails reject any text with wrong numbers, wrong labels, wrong more/less claims, overclaiming words or a missing on-site recommendation. A fixed template is the fallback.
+  - With Qwen, 18/20 confident flags, 16/20 borderline flags and 19/20 false alarms got an LLM text. All final texts pass the checks.
+  - Faithfulness tests confirm that the named features (60/60) and periods (strong flags 20/20) are what the models used.
+- **Data issue found:** `02_preprocess.py` keeps the honest customers with the *fewest* missing days, so missing-day counts alone predict the label (AUC 0.96). The scripts here default to a leak-free random sample.
 
-All three keep the project rules: `--no-push` flag, `repo_sync.push_run(...)` at the end, weights never pushed, Windows-safe data loaders (`num_workers=0`, `pin_memory=False`).
+## Scripts
 
-## Quick start (Windows, VS Code terminal, venv active)
+Put them in the project folder next to `repo_sync.py` and `data/data.csv`.
+
+| Script | What it does |
+|---|---|
+| `11_train_lstm_detector_v2.py` | Trains the CNN-LSTM detector. Options: `--seed`, `--ablation`, `--protocol balanced/paper/full` (paper = reproduce the paper's leaky protocol). |
+| `14_gbm_ensemble.py` | Trains LightGBM on readable features and averages it with an LSTM run. **This ensemble is the decision-maker.** Also saves the flag-strength hit rates. |
+| `12_explain_hybrid.py` | Explains flagged customers: evidence → facts → LLM → guardrails → template fallback. Options: `--select top/borderline/false_alarms`, `--llm-id`, `--no-llm`. |
+| `13_run_hybrid_pipeline.py` | Runs 11 → 14 → 12 with one command. |
+| `15_multi_seed.py` | Repeats 11 + 14 over several seeds and reports mean ± std. |
+
+All of them keep the project rules: a `--no-push` flag, `repo_sync.push_run(...)` at the end, weights never pushed, and Windows-safe data loaders.
+
+## Quick start (Windows, VS Code terminal, project venv)
 
 ```
-py 13_run_hybrid_pipeline.py                 # train (GPU) + explain top 20 flags with TinyLlama
-py 11_train_lstm_detector_v2.py --ablation   # full comparison table, incl. the paper model
-py 12_explain_hybrid.py --no-llm             # explanations without downloading TinyLlama
+py -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+py -m pip install pandas scikit-learn lightgbm imbalanced-learn transformers accelerate
+py 13_run_hybrid_pipeline.py --no-push                     # train + ensemble + explain top 20 flags (Qwen)
+py 12_explain_hybrid.py --run-dir data\lstm-hybrid-v2\raw\pipeline --select borderline --no-push
+py 15_multi_seed.py --no-push                              # 5-seed error bars
+py 11_train_lstm_detector_v2.py --protocol paper --no-push # reproduce the paper's 97% setup
 ```
-`12_` needs `transformers` for TinyLlama and `14_` needs `lightgbm` (`py -m pip install transformers accelerate lightgbm`). `13_` runs 11 → 14 → 12; use `--no-ensemble` to explain the LSTM alone. Without it, or offline, it falls back to the template writer and says so.
+
+- Qwen downloads about 3 GB on first use; `--no-llm` uses the template only.
+- Use `--llm-id TinyLlama/TinyLlama-1.1B-Chat-v1.0` for the smaller model.
+- Each `12_` run writes its results to `<run>/explanations*/`; `explanation_eval.json` has the scores.
+
+The sections below are the development log, in order.
 
 ## Why v1 collapsed (verified on the real SGCC data)
 
@@ -50,19 +72,19 @@ For comparison, v1: acc 0.500, F1 0.667, specificity 0.0 (all-theft). TinyLlama 
 
 The weekly CNN-LSTM folds the 1,034 days into 148 weeks × 7 days → Conv1d + BatchNorm → BiLSTM(64) → mean/max pooling → 2 logits (~71k parameters, a few seconds per epoch even on CPU). BatchNorm re-stretches the squashed Min-Max input, which is why it learns with the v1 scaling too.
 
-## Explanation results (`12_`, run D, 40 most confident flags, template writer)
+## Explanation results, first version (template writer only; superseded by the sections below)
 
-- All 40 final texts pass the guardrails (every number and date is in the evidence JSON; no contradiction of the LSTM decision).
-- Deletion test: hiding the 3 top periods lowers the theft log-odds by 1.90 on average vs 0.17 for 3 random periods; top beats random for 40/40 customers. So the periods named in the text are what the LSTM actually used.
-- Readability: Flesch reading ease ≈ 63 ("plain English").
-- TinyLlama itself was **not** tested (Hugging Face is blocked in the sandbox where this was built). The guardrail checker was tested on hand-written good and bad texts: it catches invented numbers, invented dates and contradictions.
+- All 40 final texts passed the first guardrails, and the deletion test confirmed the named periods (40/40).
+- Readability was about 63.
+- No LLM had been run yet at this point.
 
-## Not done / open
+## Still open
 
-- Paper-model rows were run for 1 epoch only (~20 min/epoch on the sandbox CPU). Full 20-epoch runs need the GPU: ``py 11_train_lstm_detector_v2.py --ablation --only A_v1_original B_paper_logscale C_paper_logscale_lr4 G_paper_logglobal_lr4`.
-- The paper's evaluation protocol (split vs. oversampling order) is still unchecked; its site was blocked from the sandbox. Paper: https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12000372/
-- Several seeds (e.g. 5) would give error bars for the poster.
-- Customer IDs: `12_` reads `CONS_NO` straight from the data file, so the "Customer unknown" issue of the old explainers does not apply here.
+- **Paper-model ablation:** the paper Dense-LSTM rows were only run for 1 epoch on CPU. Full runs need a GPU:
+  `py 11_train_lstm_detector_v2.py --ablation --only A_v1_original B_paper_logscale C_paper_logscale_lr4 G_paper_logglobal_lr4`
+- **Human evaluation:** 5–10 readers rate about 10 explanations for clarity and usefulness.
+- **Flag-strength hit rates** come from a 50/50 validation set. With realistic theft rates they would be lower.
+- **LLM-classifier baseline:** `03_build_dataset.py` still includes imputed-day counts, which leak the label. Remove them before comparing against the LLM paper.
 
 ## Why the paper reports 97%: protocol comparison
 

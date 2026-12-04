@@ -18,7 +18,7 @@ changes a decision or a probability. For each flagged customer it:
        * how the customer's usage compares with NORMAL customers from the
          training split (percentile ranks of simple, readable features).
   4. Turns the evidence into short plain fact sentences and asks a small LLM
-     (TinyLlama-1.1B-Chat by default) to rewrite them as one plain paragraph,
+     (Qwen2.5-1.5B-Instruct by default) to rewrite them as one plain paragraph,
      with one worked example in the prompt. The LLM never sees anything else.
   5. Guardrails on the text:
        * every number and date in the text must appear in the evidence
@@ -45,12 +45,13 @@ Outputs: <run folder>/explanations/
            explanation_eval.json
 
 Usage
-    python 12_explain_hybrid.py                     top 20 flagged test customers, TinyLlama
+    python 12_explain_hybrid.py                     top 20 flagged test customers, Qwen2.5-1.5B
     python 12_explain_hybrid.py --no-llm            template writer only (fast, no download)
     python 12_explain_hybrid.py --customer-id <CONS_NO>
     python 12_explain_hybrid.py --top-n 50 --no-push
     python 12_explain_hybrid.py --mode lstm         ignore the ensemble, explain the LSTM alone
-    python 12_explain_hybrid.py --llm-id Qwen/Qwen2.5-1.5B-Instruct   stronger small model (fits 8 GB)
+    python 12_explain_hybrid.py --select borderline  flags just above the threshold (also: false_alarms)
+    python 12_explain_hybrid.py --llm-id TinyLlama/TinyLlama-1.1B-Chat-v1.0   the smaller model used earlier
 """
 
 import argparse
@@ -70,7 +71,8 @@ import torch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_RUN = SCRIPT_DIR / "data" / "lstm-hybrid-v2" / "raw" / "cnnlstm_minmax_col"
-LLM_ID = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
+# Qwen2.5-1.5B-Instruct kept far more correct texts than TinyLlama in our tests (see README).
+LLM_ID = "Qwen/Qwen2.5-1.5B-Instruct"
 WINDOW_DAYS = 28
 TOP_PERIODS = 3
 SEED = 42
