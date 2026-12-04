@@ -517,7 +517,8 @@ def comparison_problems(text, ev):
                 probs.append(f"says {x} is less than {y}")
             if "slightly" in before[-25:] and y and not (0.7 <= x / y <= 1.4):
                 probs.append(f"calls the gap between {x} and {y} slight")
-            if STRONG_RE.search(before[-25:]) and y and 0.8 < x / y < 1.25:
+            # "significantly / far / much" need a gap of at least 10% (in either direction)
+            if STRONG_RE.search(before[-25:]) and y and 0.9 < x / y < 1.1:
                 probs.append(f"calls the gap between {x} and {y} large, but it is small")
     # "their usual/typical ... N" must be this customer's own value
     for sent in _sentences(text):
