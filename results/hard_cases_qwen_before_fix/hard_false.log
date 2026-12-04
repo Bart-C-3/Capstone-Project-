@@ -1,0 +1,50 @@
+Loading /home/user/work/data/data.csv (raw) ...
+Mode: ensemble (LSTM + LightGBM)
+Explaining 20 customer(s); threshold 0.412
+Loading Qwen/Qwen2.5-1.5B-Instruct ...
+Loading weights:   0%|          | 0/338 [00:00<?, ?it/s]Loading weights:   0%|          | 1/338 [00:00<01:03,  5.29it/s]Loading weights:  36%|███▋      | 123/338 [00:00<00:00, 522.35it/s]Loading weights:  57%|█████▋    | 194/338 [00:00<00:00, 503.26it/s]Loading weights:  75%|███████▌  | 255/338 [00:00<00:00, 483.70it/s]Loading weights:  92%|█████████▏| 310/338 [00:00<00:00, 499.03it/s]Loading weights: 100%|██████████| 338/338 [00:00<00:00, 461.44it/s]
+  9A805D73A1140B9AC9CAB5E0BF837FAD  p=0.526  writer=llm
+  0782EAF533042FAAC1D27A28F021E193  p=0.659  writer=llm
+  95D1B790267D7964040F80086CB4253A  p=0.771  writer=llm
+  7712B02563AD038A1D0AA5F44A00B0E5  p=0.724  writer=template
+  1A51922580620BF6C399438BCC153A6C  p=0.485  writer=template
+  D2652CCC0006687AE55B4CEB795ECDBD  p=0.447  writer=llm
+  0A8493FD031381DDA3CACEE0160DA96B  p=0.550  writer=template
+  CED99C7126DEFA92276A83AF2EC4A1E8  p=0.611  writer=llm
+  8DAAF6E6D0A4FAF5E289560CDF35A8C6  p=0.666  writer=llm
+  338FD21478C9A0214C142C862E5F6872  p=0.716  writer=llm
+  10CC0BFECC4F8FB8EB2BA697330EF511  p=0.531  writer=llm
+  68B07F659D17CE28D856AD7B2D23A240  p=0.670  writer=llm
+  369E11BC981F3632AFBFD7906AB1367F  p=0.773  writer=llm
+  77342D859C8B27E97ECABAFDFBCA0621  p=0.461  writer=llm
+  4F483AB4F9715B28E3B0639D06AE4ACF  p=0.820  writer=llm
+  C1243306462C99983751BA753341893B  p=0.890  writer=llm
+  11423D4FB1C14E980145132CBD45F982  p=0.456  writer=llm
+  CA7ED51FD27F6FA101033DF91A65CDA7  p=0.924  writer=llm
+  BF024CB62B650F562FC5F25023845BAF  p=0.545  writer=llm
+  977977EBA8BB9BC618520A9A23E88EFB  p=0.657  writer=llm
+
+{
+  "customers_explained": 20,
+  "precision_of_explained_flags": 0.0,
+  "llm_used": true,
+  "llm_first_try_pass_rate": 0.75,
+  "final_text_from_llm": 17,
+  "final_text_from_template": 3,
+  "all_final_texts_pass_guardrails": true,
+  "mean_flesch_reading_ease": 66.43413923081961,
+  "deletion_test_mean_logodds_drop_top_periods": 1.0339784057865244,
+  "deletion_test_mean_logodds_drop_random_periods": 0.39411045957136287,
+  "deletion_test_top_beats_random_frac": 0.7,
+  "mode": "ensemble",
+  "llm_problem_counts": {
+    "does not mention the most suspicious period (with its year)": 7,
+    "gives 97.0 for 'missing meter readings', but the evidence says 772.0": 2,
+    "gives 6.68% for may 2014, but the evidence says 66.88": 1
+  },
+  "feature_deletion_mean_logodds_drop_top3": 1.319216132203227,
+  "feature_deletion_mean_logodds_drop_random3": -0.012575879677539292,
+  "feature_deletion_top_beats_random_frac": 1.0
+}
+
+Saved to data/lstm-hybrid-v2/raw/D_cnnlstm_minmax/explanations_false_alarms

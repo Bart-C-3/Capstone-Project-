@@ -1,0 +1,30 @@
+{
+  "customers_explained": 20,
+  "precision_of_explained_flags": 1.0,
+  "llm_used": true,
+  "llm_first_try_pass_rate": 0.3,
+  "final_text_from_llm": 11,
+  "final_text_from_template": 9,
+  "all_final_texts_pass_guardrails": true,
+  "mean_flesch_reading_ease": 71.35489492855018,
+  "deletion_test_mean_logodds_drop_top_periods": 1.1974210961724256,
+  "deletion_test_mean_logodds_drop_random_periods": -0.08319666304199509,
+  "deletion_test_top_beats_random_frac": 1.0,
+  "mode": "ensemble",
+  "llm_problem_counts": {
+    "does not mention the most suspicious period (with its year)": 8,
+    "calls the gap between 127.37 and 156.13 large, but it is small": 2,
+    "calls the gap between 476.21 and 459.97 large, but it is small": 2,
+    "calls the gap between 202.71 and 173.45 large, but it is small": 2,
+    "calls the gap between 191.9 and 167.7 large, but it is small": 2,
+    "calls the gap between 426.26 and 435.83 large, but it is small": 2,
+    "calls the gap between 181.25 and 157.39 large, but it is small": 2,
+    "calls the gap between 206.61 and 174.13 large, but it is small": 2,
+    "calls the gap between 84.78 and 92.46 large, but it is small": 2,
+    "gives 1949.46 for 'last 90 days', but the evidence says 1247.27": 1,
+    "gives 198.49 for 'last 90 days', but the evidence says 192.24": 1
+  },
+  "feature_deletion_mean_logodds_drop_top3": 2.841688705153112,
+  "feature_deletion_mean_logodds_drop_random3": 0.18764910269182994,
+  "feature_deletion_top_beats_random_frac": 1.0
+}

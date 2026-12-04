@@ -1,0 +1,24 @@
+{
+  "customers_explained": 20,
+  "precision_of_explained_flags": 0.25,
+  "llm_used": true,
+  "llm_first_try_pass_rate": 0.75,
+  "final_text_from_llm": 16,
+  "final_text_from_template": 4,
+  "all_final_texts_pass_guardrails": true,
+  "mean_flesch_reading_ease": 77.26189053576589,
+  "deletion_test_mean_logodds_drop_top_periods": 1.5322349126203627,
+  "deletion_test_mean_logodds_drop_random_periods": 1.1026785340906833,
+  "deletion_test_top_beats_random_frac": 0.55,
+  "mode": "ensemble",
+  "llm_problem_counts": {
+    "does not mention any warning sign value": 4,
+    "gives 97.0 for 'missing meter readings', but the evidence says 731.0": 2,
+    "gives 97.0 for 'missing meter readings', but the evidence says 777.0": 2,
+    "names november without its year": 1,
+    "names december without its year": 1
+  },
+  "feature_deletion_mean_logodds_drop_top3": 1.4349181275017033,
+  "feature_deletion_mean_logodds_drop_random3": 0.14555909588091512,
+  "feature_deletion_top_beats_random_frac": 1.0
+}
