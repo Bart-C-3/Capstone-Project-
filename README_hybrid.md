@@ -270,3 +270,26 @@ For borderline flags, hiding the named periods beat hiding random periods only 5
 Every kept text ends with a full sentence, states the flag strength and recommends an on-site check. Results are in `results/hard_cases_qwen/`.
 
 **Limitation.** A false alarm with a strong score (e.g. 0.92) is still described as a strong flag, because the explanation can only report what the detector saw. It does say that about 1 in 10 strong flags is not theft, and that the warning signs are not proof.
+
+## Error bars: 5 seeds (`15_multi_seed.py`)
+
+Each seed (42–46) changes three things, so the spread covers data sampling as well as training noise:
+- which honest customers are sampled for the 50/50 set;
+- the train/validation/test split;
+- the CNN-LSTM's start weights.
+
+Each test set has 1,446 real customers, and the threshold is tuned on validation only. Run on CPU in the sandbox.
+
+| Model | Accuracy | F1 | Precision | Recall | AUC | MCC |
+|---|---|---|---|---|---|---|
+| CNN-LSTM | 0.746 ± 0.019 | 0.740 ± 0.020 | 0.760 ± 0.039 | 0.723 ± 0.046 | 0.832 ± 0.017 | 0.494 ± 0.040 |
+| LightGBM | 0.706 ± 0.018 | 0.693 ± 0.027 | 0.733 ± 0.060 | 0.669 ± 0.095 | 0.795 ± 0.013 | 0.421 ± 0.036 |
+| **Ensemble (decision-maker)** | **0.764 ± 0.021** | **0.764 ± 0.027** | 0.766 ± 0.038 | 0.767 ± 0.073 | **0.851 ± 0.014** | **0.532 ± 0.039** |
+
+(mean ± standard deviation)
+
+- Single seeds range from F1 0.726 to 0.795, so one run can be off by ±0.03. Report the mean ± std.
+- The ensemble beats the CNN-LSTM alone on F1, AUC and MCC in **all 5 seeds** (F1 +0.009 to +0.049; AUC +0.011 to +0.024).
+- Seed 42 reproduces the earlier single run exactly (LSTM F1 0.729, ensemble F1 0.763).
+
+`11_` and `14_` now take `--seed`; `15_multi_seed.py --seeds 42 43 44 45 46` repeats the whole detector. On a GPU this takes a few minutes.

@@ -117,10 +117,13 @@ def main():
     ap = argparse.ArgumentParser(description="LightGBM + LSTM ensemble detector")
     ap.add_argument("--lstm-run", default=str(DEFAULT_LSTM_RUN))
     ap.add_argument("--data", default=None)
+    ap.add_argument("--seed", type=int, default=SEED, help="must match the seed the LSTM run used")
     ap.add_argument("--no-push", action="store_true")
     args = ap.parse_args()
 
     v2 = load_v2()
+    v2.SEED = args.seed                      # same customers and split as the LSTM run
+    GBM_PARAMS["seed"] = args.seed
     run_dir = Path(args.lstm_run)
     out_dir = run_dir / "ensemble"
     out_dir.mkdir(parents=True, exist_ok=True)

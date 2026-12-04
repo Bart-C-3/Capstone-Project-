@@ -518,6 +518,7 @@ def train_one(name, cfg, data, device, out_dir):
 # Main
 # ─────────────────────────────────────────────
 def main():
+    global SEED
     ap = argparse.ArgumentParser(description="Train the v2 LSTM theft detector")
     ap.add_argument("--source", choices=["raw", "imputed"], default=DEFAULTS["source"])
     ap.add_argument("--protocol", choices=["balanced", "paper", "full"], default="balanced",
@@ -534,9 +535,12 @@ def main():
     ap.add_argument("--only", nargs="*", default=None, help="with --ablation: run only these names")
     ap.add_argument("--max-epochs", type=int, default=None, help="cap epochs for every ablation row")
     ap.add_argument("--run-name", default=None)
+    ap.add_argument("--seed", type=int, default=SEED,
+                    help="changes the sampled honest customers, the split and the network's start weights")
     ap.add_argument("--allow-cpu", action="store_true")
     ap.add_argument("--no-push", action="store_true")
     args = ap.parse_args()
+    SEED = args.seed
 
     device = get_device(args.allow_cpu)
     if args.data:
