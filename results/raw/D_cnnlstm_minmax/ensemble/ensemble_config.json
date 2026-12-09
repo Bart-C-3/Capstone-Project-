@@ -1,5 +1,5 @@
 {
-  "lstm_run": "/home/user/work/data/lstm-hybrid-v2/raw/D_cnnlstm_minmax",
+  "lstm_run": "data/lstm-hybrid-v2/raw/D_cnnlstm_minmax",
   "lstm_weight": 0.5,
   "threshold": 0.4122783265272676,
   "feature_names": [
@@ -58,5 +58,28 @@
     "use on Saturdays compared with own average (%)",
     "use on Sundays compared with own average (%)"
   ],
-  "best_iteration": 209
+  "best_iteration": 209,
+  "strength_bands": [
+    {
+      "name": "weak",
+      "low": 0.4122783265272676,
+      "high": 0.6,
+      "validation_flags": 242,
+      "validation_theft_rate": 0.5330578512396694
+    },
+    {
+      "name": "moderate",
+      "low": 0.6,
+      "high": 0.8,
+      "validation_flags": 225,
+      "validation_theft_rate": 0.7377777777777778
+    },
+    {
+      "name": "strong",
+      "low": 0.8,
+      "high": 1.0,
+      "validation_flags": 227,
+      "validation_theft_rate": 0.8986784140969163
+    }
+  ]
 }

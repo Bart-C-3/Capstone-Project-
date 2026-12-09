@@ -1,24 +1,46 @@
-# Hybrid electricity theft detection: LSTM decides, LLM explains
+# Hybrid electricity theft detection: the detector decides, an LLM explains
 
-New scripts (put them in the project folder next to `repo_sync.py`, `imputed_data.csv` and `data/data.csv`):
+## Summary
 
-| Script | Step | What it does |
-|---|---|---|
-| `11_train_lstm_detector_v2.py` | 1–2 | Trains the LSTM detector, saves model, config, splits, predictions. `--ablation` runs the comparison table. |
-| `12_explain_hybrid.py` | 3–6 | For each flagged customer: evidence JSON (occlusion periods + comparison with normal customers) → TinyLlama writes the text → guardrails check every number/date → template fallback. Writes `explanation_eval.json`. |
-| `13_run_hybrid_pipeline.py` | 7 | Runs 11 then 12 with one command. |
-| `14_gbm_ensemble.py` | 1 | LightGBM on readable features, averaged with an LSTM run. **This ensemble is the decision-maker**; its model goes to `<lstm run>/ensemble/`. |
+- **Detector (decision-maker):** a weekly CNN-LSTM averaged with LightGBM on readable features. On held-out real customers (50/50, 5 seeds) it scores **F1 0.764 ± 0.027, AUC 0.851 ± 0.014, accuracy 0.764 ± 0.021**. It beats the CNN-LSTM alone in all 5 seeds. The original v1 LSTM predicted "theft" for everyone (F1 0.667, accuracy 0.500).
+- **Paper's 97%:** reproduced (F1 0.937) by copying its protocol, which oversamples *before* splitting, so most test thieves are synthetic copies of training thieves. On a fair split the same model scores F1 0.73. See "Why the paper reports 97%".
+- **Explanations:** an LLM (default **Qwen2.5-1.5B-Instruct**) rewrites an evidence summary as plain English.
+  - The evidence: the LSTM's most influential 4-week period, the unusual features behind LightGBM's score, and the flag's strength with its past hit rate.
+  - Guardrails reject any text with wrong numbers, wrong labels, wrong more/less claims, overclaiming words or a missing on-site recommendation. A fixed template is the fallback.
+  - With Qwen, 18/20 confident flags, 16/20 borderline flags and 19/20 false alarms got an LLM text. All final texts pass the checks.
+  - Faithfulness tests confirm that the named features (60/60) and periods (strong flags 20/20) are what the models used.
+- **Data issue found:** `02_preprocess.py` keeps the honest customers with the *fewest* missing days, so missing-day counts alone predict the label (AUC 0.96). The scripts here default to a leak-free random sample.
 
-All three keep the project rules: `--no-push` flag, `repo_sync.push_run(...)` at the end, weights never pushed, Windows-safe data loaders (`num_workers=0`, `pin_memory=False`).
+## Scripts
 
-## Quick start (Windows, VS Code terminal, venv active)
+Put them in the project folder next to `repo_sync.py` and `data/data.csv`.
+
+| Script | What it does |
+|---|---|
+| `11_train_lstm_detector_v2.py` | Trains the CNN-LSTM detector. Options: `--seed`, `--ablation`, `--protocol balanced/paper/full` (paper = reproduce the paper's leaky protocol). |
+| `14_gbm_ensemble.py` | Trains LightGBM on readable features and averages it with an LSTM run. **This ensemble is the decision-maker.** Also saves the flag-strength hit rates. |
+| `12_explain_hybrid.py` | Explains flagged customers: evidence → facts → LLM → guardrails → template fallback. Options: `--select top/borderline/false_alarms`, `--llm-id`, `--no-llm`. |
+| `13_run_hybrid_pipeline.py` | Runs 11 → 14 → 12 with one command. |
+| `15_multi_seed.py` | Repeats 11 + 14 over several seeds and reports mean ± std. |
+
+All of them keep the project rules: a `--no-push` flag, `repo_sync.push_run(...)` at the end, weights never pushed, and Windows-safe data loaders.
+
+## Quick start (Windows, VS Code terminal, project venv)
 
 ```
-py 13_run_hybrid_pipeline.py                 # train (GPU) + explain top 20 flags with TinyLlama
-py 11_train_lstm_detector_v2.py --ablation   # full comparison table, incl. the paper model
-py 12_explain_hybrid.py --no-llm             # explanations without downloading TinyLlama
+py -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+py -m pip install pandas scikit-learn lightgbm imbalanced-learn transformers accelerate
+py 13_run_hybrid_pipeline.py --no-push                     # train + ensemble + explain top 20 flags (Qwen)
+py 12_explain_hybrid.py --run-dir data\lstm-hybrid-v2\raw\pipeline --select borderline --no-push
+py 15_multi_seed.py --no-push                              # 5-seed error bars
+py 11_train_lstm_detector_v2.py --protocol paper --no-push # reproduce the paper's 97% setup
 ```
-`12_` needs `transformers` for TinyLlama and `14_` needs `lightgbm` (`py -m pip install transformers accelerate lightgbm`). `13_` runs 11 → 14 → 12; use `--no-ensemble` to explain the LSTM alone. Without it, or offline, it falls back to the template writer and says so.
+
+- Qwen downloads about 3 GB on first use; `--no-llm` uses the template only.
+- Use `--llm-id TinyLlama/TinyLlama-1.1B-Chat-v1.0` for the smaller model.
+- Each `12_` run writes its results to `<run>/explanations*/`; `explanation_eval.json` has the scores.
+
+The sections below are the development log, in order.
 
 ## Why v1 collapsed (verified on the real SGCC data)
 
@@ -50,19 +72,19 @@ For comparison, v1: acc 0.500, F1 0.667, specificity 0.0 (all-theft). TinyLlama 
 
 The weekly CNN-LSTM folds the 1,034 days into 148 weeks × 7 days → Conv1d + BatchNorm → BiLSTM(64) → mean/max pooling → 2 logits (~71k parameters, a few seconds per epoch even on CPU). BatchNorm re-stretches the squashed Min-Max input, which is why it learns with the v1 scaling too.
 
-## Explanation results (`12_`, run D, 40 most confident flags, template writer)
+## Explanation results, first version (template writer only; superseded by the sections below)
 
-- All 40 final texts pass the guardrails (every number and date is in the evidence JSON; no contradiction of the LSTM decision).
-- Deletion test: hiding the 3 top periods lowers the theft log-odds by 1.90 on average vs 0.17 for 3 random periods; top beats random for 40/40 customers. So the periods named in the text are what the LSTM actually used.
-- Readability: Flesch reading ease ≈ 63 ("plain English").
-- TinyLlama itself was **not** tested (Hugging Face is blocked in the sandbox where this was built). The guardrail checker was tested on hand-written good and bad texts: it catches invented numbers, invented dates and contradictions.
+- All 40 final texts passed the first guardrails, and the deletion test confirmed the named periods (40/40).
+- Readability was about 63.
+- No LLM had been run yet at this point.
 
-## Not done / open
+## Still open
 
-- Paper-model rows were run for 1 epoch only (~20 min/epoch on the sandbox CPU). Full 20-epoch runs need the GPU: ``py 11_train_lstm_detector_v2.py --ablation --only A_v1_original B_paper_logscale C_paper_logscale_lr4 G_paper_logglobal_lr4`.
-- The paper's evaluation protocol (split vs. oversampling order) is still unchecked; its site was blocked from the sandbox. Paper: https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12000372/
-- Several seeds (e.g. 5) would give error bars for the poster.
-- Customer IDs: `12_` reads `CONS_NO` straight from the data file, so the "Customer unknown" issue of the old explainers does not apply here.
+- **Paper-model ablation:** the paper Dense-LSTM rows were only run for 1 epoch on CPU. Full runs need a GPU:
+  `py 11_train_lstm_detector_v2.py --ablation --only A_v1_original B_paper_logscale C_paper_logscale_lr4 G_paper_logglobal_lr4`
+- **Human evaluation:** 5–10 readers rate about 10 explanations for clarity and usefulness.
+- **Flag-strength hit rates** come from a 50/50 validation set. With realistic theft rates they would be lower.
+- **LLM-classifier baseline:** `03_build_dataset.py` still includes imputed-day counts, which leak the label. Remove them before comparing against the LLM paper.
 
 ## Why the paper reports 97%: protocol comparison
 
@@ -111,3 +133,185 @@ Faithfulness checks (40 most confident flags, template writer):
 - Features: resetting the top 3 to typical normal values lowers LightGBM's log-odds by 2.56 vs 0.13 for 3 random features (top wins in 40/40).
 
 Note for the report: many of the most confident flags are very large consumers (e.g. 156 kWh/day against 5.5 for a typical normal customer), and "high usage" is often the top feature. That is what the model learned from SGCC's labels, and the explanation shows it faithfully. It is worth discussing as a possible bias in the dataset, rather than hiding it.
+
+## Narrator v2: plain facts in, stricter guardrails out
+
+The first TinyLlama run (20 customers) passed the old guardrails 95% of the time, but reading the texts showed they were not usable:
+- they described the JSON file ("The first section of the JSON file describes…");
+- they invented facts ("a residential property located in the city of New York", "trained using data from January 2016 to March 2016", "predicts theft in the next 29 days");
+- one said the LSTM predicted usage "has been normal" when it gave 0.99 theft;
+- all 20 stopped mid-sentence.
+
+The old guardrails only checked numbers, dates and a few contradiction phrases, so these errors passed.
+
+Changes in `12_explain_hybrid.py`:
+- **Input to the LLM:** short plain fact sentences built from the evidence (no JSON), plus one worked example to copy. Feature names are shortened to everyday words.
+- **New guardrails**, on top of the number and date checks:
+  - rejects talk of the JSON file, its sections or the "language model";
+  - rejects invented locations, data collection, training details and future predictions;
+  - rejects jargon (LSTM, threshold, correlation…);
+  - rejects wrong "higher/lower" claims about the customer's values;
+  - requires the main suspicious period, at least one warning-sign value and an on-site check;
+  - requires 25–160 words ending in a full sentence. Cut-off replies are first trimmed to their last full sentence.
+- **Template fallback** now writes the same plain style: readability score 74, against 61 before and 42 for TinyLlama's first run.
+- `explanation_eval.json` now has `llm_problem_counts`: why LLM attempts were rejected.
+
+Re-checking the 20 first-run TinyLlama texts with the new guardrails: **20/20 rejected**. Most common reasons:
+- talks about the JSON file (20)
+- no suspicious period (20)
+- no on-site check (19)
+- jargon (18)
+- no warning-sign value (18)
+- mentions the language model (15)
+
+The new prompt has not yet been run with the real TinyLlama (it can't be downloaded in the sandbox). If its pass rate stays low, try `--llm-id Qwen/Qwen2.5-1.5B-Instruct`, which fits on an 8 GB GPU.
+
+### Narrator v2.1: second TinyLlama run
+
+With narrator v2, TinyLlama's text was kept for 9 of 20 customers and every text read as plain English (readability 71–91). Reading those 9 still showed wrong statements that the checks missed, for example:
+- "1012.39 kWh, which is less than … 459.97"
+- "53.93 … more than twice their usual 29.62"
+- "much higher than their typical daily use of 21.97 kWh" (21.97 is a typical honest customer's value, not this customer's)
+- "went 7854.0 kWh in a row"
+- "179.94 kWh, slightly higher than 5.41"
+
+Changes:
+- The fact sentences now carry the direction ("That is much less than their usual 156.13 kWh a day"), so the model copies it instead of guessing.
+- The worked example uses kWh warning signs like the real evidence, with no "in a row" phrasing to imitate.
+- New checks:
+  - every "X … more/less than [twice / N times] Y" must hold for the two numbers;
+  - "their usual/typical …" must be followed by the customer's own value;
+  - "slightly" is only allowed for small gaps;
+  - "kWh in a row" and "went N kWh" are banned.
+
+Re-checking the 9 texts that passed v2: **all 9 are now rejected**, each for at least one of the errors above. A correct plain-English text still passes, and the template passes for all 40 test customers (readability 78).
+
+### Narrator v2.2: TinyLlama vs Qwen2.5-1.5B, label checks
+
+Two runs with narrator v2.1 on the same 20 customers:
+
+| | TinyLlama-1.1B | Qwen2.5-1.5B-Instruct |
+|---|---|---|
+| Text written by LLM / template (v2.1 checks) | 19 / 1 | 12 / 8 |
+| Readability (Flesch) | ~84 | ~65 |
+| Kept texts with a value under the wrong label | 14 of 19 | 1 of 12 |
+| Main reason for rejection | – | period written as "December 2nd to December 29th" (no year) |
+
+TinyLlama wrote fluent text but often put a correct number under the wrong label. For example, "In the last 90 days they used 156.13 kWh" used the overall average, not the last-90-days value. It also credited the customer's own usual use to "a typical honest customer". Qwen almost always used the right value for each label.
+
+Changes (v2.2):
+- **Label check:**
+  - phrases such as "last 90 days", "highest daily use", "missing readings" or "October 2014 … %" must be followed by that feature's value from the evidence;
+  - a number credited to "a typical honest customer" must be a typical value.
+- **Intensifiers:** "significantly / far / much" are rejected when the two numbers differ by less than 25%.
+- **Comparison check** also covers "exceeding", "above" and "below".
+- **Written-out dates** ("January 1 to January 28, 2014") are accepted when the year is included.
+- **Number check fix:** "29," is no longer misread.
+- **Targeted retry:** the second try tells the model exactly why its first answer was rejected, and the prompt asks for dates in YYYY-MM-DD form.
+
+Re-scoring the first tries on the 12 customers whose full evidence could be rebuilt from template texts:
+
+| First try passes | old checks | v2.2 checks |
+|---|---|---|
+| TinyLlama | 10 of 12 | 2 of 12 |
+| Qwen | 4 of 12 | 5 of 12 |
+
+Correct texts still pass: the template and a correctly written LLM-style text pass for all 40 test customers.
+
+**Recommended narrator: Qwen2.5-1.5B-Instruct** (`--llm-id Qwen/Qwen2.5-1.5B-Instruct`).
+
+### Qwen2.5-1.5B run in the cloud sandbox (narrator v2.2, CPU)
+
+Run on the sandbox's own trained model (run D) for its 20 most confident flags. The results are in `results/qwen_sandbox_run1/`.
+
+- **Writers:** Qwen wrote 11 of 20 texts; the template wrote 9. All 20 flags are real thieves. Every final text passes the checks.
+- **Accuracy:** all 11 kept Qwen texts were read by hand and are factually correct (right values, labels, directions and dates). Readability is about 71.
+- **Targeted retry works:** for 2 customers, Qwen's first try dropped the year from the dates and its second try fixed it.
+- **Why texts were rejected:**
+  - "significantly / far / much" for gaps under 25% (8 customers; Qwen repeats it even when told);
+  - the period written without its year;
+  - one wrong "last 90 days" value.
+- **Faithfulness:** the evidence tests hold. Hiding the top periods beats hiding random periods in 20/20 customers, and resetting the top features beats resetting random features in 20/20.
+
+A second run added a prompt rule ("only use 'significantly' where the fact says 'much'"). It kept fewer texts (9 of 20) and was reverted; its results are in `results/qwen_sandbox_run2_prompt_rule/`.
+
+**Run 3 (`results/qwen_sandbox_run3_10pct/`).** The "significantly / far / much" check was relaxed: these words are now allowed for gaps of at least 10% (before: 25%).
+
+| Qwen2.5-1.5B, 20 flags | Run 1 (25% rule) | Run 3 (10% rule) |
+|---|---|---|
+| Written by Qwen / template | 11 / 9 | **16 / 4** |
+| First try passes | 30% | 50% |
+| Kept Qwen texts with an error (checked by hand) | 0 of 11 | 0 of 16 |
+| Readability | ~71 | ~68 |
+
+The 5 newly kept texts were checked by hand against their evidence: all values, labels, dates and directions are correct. Their "significantly" describes 14–18% gaps.
+
+The 4 template fallbacks had:
+- truly small gaps (3–8%);
+- the period written without its year;
+- a wrong "last 90 days" value.
+
+The faithfulness tests are unchanged: top periods beat random ones 20/20, and top features beat random ones 20/20.
+
+## Hard cases: borderline flags and false alarms (narrator v2.3)
+
+Until now, only the 20 most confident flags had been explained, and all were real thieves at a score of about 0.99. `12_explain_hybrid.py --select borderline|false_alarms` explains:
+- **borderline:** the 20 flags closest to the decision threshold (score about 0.41);
+- **false alarms:** 20 randomly chosen flagged customers who are really honest. This uses the true label, for evaluation only.
+
+**What went wrong first (v2.2, Qwen).** The numbers were right, but the wording overstated weak cases:
+- "flagged … with 41% certainty";
+- trivial "warning signs" ("use on Tuesdays was 102.53% of usual vs 99.3%");
+- "suspicious periods" where nothing changed ("6.34 kWh a day, more than their usual 6.08");
+- invented judgements ("indicating a high risk").
+
+For borderline flags, hiding the named periods beat hiding random periods only 55% of the time. The periods were not reliable evidence there.
+
+**Changes (v2.3):**
+- **Flag strength.** Each flag is called weak (score < 0.6), moderate (0.6–0.8) or strong (≥ 0.8), with how often such flags were real theft on the validation customers (`14_` saves this):
+  - weak: 53%
+  - moderate: 74%
+  - strong: 90%
+  The text says, e.g., "only a weak flag with a score of 42%. In past checks, about 5 in 10 flags this weak were real theft." The validation set is 50/50; in real use, with fewer thieves, these rates would be lower.
+- **Warning signs** are only values outside the middle 80% of honest customers. If there are none, the text says no single measurement stands out.
+- **The suspicious period** is only named if hiding it moves the LSTM's score clearly (log-odds ≥ 0.3) and at least 3× more than a typical 4-week window. Otherwise the text says no single time period stands out.
+- **New checks:**
+  - the text must state the flag's strength, and must not call it a different strength;
+  - overclaiming words are rejected ("high risk", "clearly", "certainty", "proves", …);
+  - months need their year;
+  - an actual on-site check must be recommended (a bug let "In past checks…" count as one).
+
+**Results (Qwen2.5-1.5B, 20 customers per group, CPU):**
+
+| Group | Real thieves | Written by Qwen | First try passes | Readability | Periods: top > random | Features: top > random |
+|---|---|---|---|---|---|---|
+| Most confident | 20/20 | 18/20 | 90% | 76 | 20/20 | 20/20 |
+| Borderline | 5/20 | 16/20 | 75% | 77 | 11/20 | 20/20 |
+| False alarms | 0/20 | 19/20 | 95% | 77 | 14/20 | 20/20 |
+
+Every kept text ends with a full sentence, states the flag strength and recommends an on-site check. Results are in `results/hard_cases_qwen/`.
+
+**Limitation.** A false alarm with a strong score (e.g. 0.92) is still described as a strong flag, because the explanation can only report what the detector saw. It does say that about 1 in 10 strong flags is not theft, and that the warning signs are not proof.
+
+## Error bars: 5 seeds (`15_multi_seed.py`)
+
+Each seed (42–46) changes three things, so the spread covers data sampling as well as training noise:
+- which honest customers are sampled for the 50/50 set;
+- the train/validation/test split;
+- the CNN-LSTM's start weights.
+
+Each test set has 1,446 real customers, and the threshold is tuned on validation only. Run on CPU in the sandbox.
+
+| Model | Accuracy | F1 | Precision | Recall | AUC | MCC |
+|---|---|---|---|---|---|---|
+| CNN-LSTM | 0.746 ± 0.019 | 0.740 ± 0.020 | 0.760 ± 0.039 | 0.723 ± 0.046 | 0.832 ± 0.017 | 0.494 ± 0.040 |
+| LightGBM | 0.706 ± 0.018 | 0.693 ± 0.027 | 0.733 ± 0.060 | 0.669 ± 0.095 | 0.795 ± 0.013 | 0.421 ± 0.036 |
+| **Ensemble (decision-maker)** | **0.764 ± 0.021** | **0.764 ± 0.027** | 0.766 ± 0.038 | 0.767 ± 0.073 | **0.851 ± 0.014** | **0.532 ± 0.039** |
+
+(mean ± standard deviation)
+
+- Single seeds range from F1 0.726 to 0.795, so one run can be off by ±0.03. Report the mean ± std.
+- The ensemble beats the CNN-LSTM alone on F1, AUC and MCC in **all 5 seeds** (F1 +0.009 to +0.049; AUC +0.011 to +0.024).
+- Seed 42 reproduces the earlier single run exactly (LSTM F1 0.729, ensemble F1 0.763).
+
+`11_` and `14_` now take `--seed`; `15_multi_seed.py --seeds 42 43 44 45 46` repeats the whole detector. On a GPU this takes a few minutes.
