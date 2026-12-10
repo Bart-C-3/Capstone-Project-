@@ -71,7 +71,7 @@ Mirror the sample: A–D subsections, ending with a bulleted contribution list a
 - Challenges to state up front:
   - **Class imbalance.**
   - **Missing readings:** about 260–325 missing days per customer on average.
-  - **Extreme outliers:** up to about 515,000 kWh in one day.
+  - **Extreme outliers:** up to about 800,000 kWh in one day in the full dataset (640,000 among the training customers); only 6 customers have readings above 100,000 kWh.
 - *Source:* `README_hybrid.md`; `01_download_data.py`.
 
 ### C. Current Work and Its Gaps
@@ -151,14 +151,14 @@ Describe *what was built and why*. Numbers mostly go in Section IV.
   - The project's original undersampling (`02_preprocess.py`) kept the honest customers with the *fewest* missing days. Honest customers then averaged about 2 missing days against about 325 for thieves.
   - The missing-day count alone then predicts the label with AUC 0.963 (0.569 on the full data).
   - We therefore sample honest customers at random.
-- *Figure 1 (optional):* daily kWh curves for one honest and one theft customer.
+- *Figure 1* (`figures/fig1_kwh_examples.png`): one honest customer and one labelled thief, with the thief's most suspicious period shaded. Worth a sentence: that period comes right after a ~10-month gap in readings, when usage restarts much higher.
 
 ### B. Why the First LSTM Failed
 - The paper-style model: Dense(4096) → reshape to 256×16 → LSTM(100) → LSTM(1024) → Dense(100) → output.
 - **It predicted "theft" for every customer:** accuracy 0.500, F1 0.667, specificity 0.
 - **Cause 1: scaling.**
-  - Column-wise Min-Max to [-1, 1] on raw kWh, where a few readings reach about 515,000 kWh.
-  - 99.3% of all scaled values fall between -1.00 and -0.95 (median -0.999), so the input is nearly constant.
+  - Column-wise Min-Max to [-1, 1] on raw kWh, where a few readings reach hundreds of thousands of kWh.
+  - 99.3% of all scaled values fall between -1.00 and -0.95 (median -0.999), so the input is nearly constant. **Use Fig. 2 (`figures/fig2_scaling.png`) here.**
   - Training loss stayed at 0.6935, which is ln 2, i.e. chance.
 - **Cause 2: checkpoint selection by F1.** On a 50/50 set an all-theft model already scores F1 = 0.667.
 - **Fix:** select checkpoints by validation AUC, tune the threshold on validation MCC, and use a better scaling or architecture (next subsection).
@@ -264,8 +264,8 @@ Key points:
 
 - The ensemble beats the CNN-LSTM in all 5 seeds on F1 (+0.009 to +0.049), AUC and MCC.
 - Single seeds range from F1 0.726 to 0.795, which is why mean ± std is reported.
-- *Figure 3: ROC curve* for the ensemble vs CNN-LSTM vs LightGBM (seed 42), like the sample's ROC figures. It needs generating from `test_predictions.csv`.
-- *Figure 4 (optional):* confusion matrix of the ensemble.
+- *Figure 3* (`figures/fig3_roc.png`): ROC curves for the ensemble (AUC 0.840), CNN-LSTM (0.822) and LightGBM (0.784) on the seed-42 test set, with the ensemble's chosen threshold marked.
+- *Figure 4* (`figures/fig4_confusion.png`): the ensemble's confusion matrix (466 TN, 257 FP, 118 FN, 605 TP; F1 0.763).
 
 ### F. Experiment 4: Explanation Quality
 **Table 5: how the narrator improved.** This is a strong part of the story; each version fixed the errors the previous one let through. *Source:* README narrator sections; `results/*_run*`.
@@ -359,10 +359,11 @@ Verify each entry's details (authors, year, volume, pages, DOI) before submittin
 
 | # | What | Status / where to get it |
 |---|---|---|
-| Fig. 1 | Example kWh curves (honest vs theft) | Needs generating from `data/data.csv` |
-| Fig. 2 | System architecture diagram | Adapt the poster diagram |
-| Fig. 3 | ROC curves: ensemble vs LSTM vs LightGBM | Needs generating from `test_predictions.csv` |
-| Fig. 4 | Confusion matrix (optional) | From `ensemble/test_predictions.csv` |
+| Fig. 1 | Example kWh curves (honest vs theft) | **Done:** `figures/fig1_kwh_examples.png` |
+| Fig. 2b | System architecture diagram | Adapt the poster diagram (renumber figures in order of use) |
+| Fig. 2 | Why v1 collapsed: Min-Max squashing vs log scaling | **Done:** `figures/fig2_scaling.png` (Methodology B) |
+| Fig. 3 | ROC curves: ensemble vs LSTM vs LightGBM | **Done:** `figures/fig3_roc.png` |
+| Fig. 4 | Confusion matrix | **Done:** `figures/fig4_confusion.png` |
 | Fig. 5 | Two example explanations (strong, weak) | Copy from `results/hard_cases_qwen/` |
 | Table 1 | Related-work comparison | Above; fill in *(check)* cells |
 | Tables 2–6 | Ablation, protocol, 5 seeds, narrator versions, final explanation results | Numbers above |
@@ -374,3 +375,5 @@ Verify each entry's details (authors, year, volume, pages, DOI) before submittin
 - In Related Work, end each paper's paragraph with its limitation; that sets up your contribution.
 - In Results, after each table, write two or three sentences saying what it shows. Don't leave numbers to speak for themselves.
 - Keep the system's guiding principle visible throughout: **the models decide; the LLM only explains, and is checked.**
+
+All finished figures are in `figures/` as PNG (300 dpi, for Word) and PDF (vector, for LaTeX). `scripts/16_make_figures.py` regenerates them from your own run: `py 16_make_figures.py --run-dir data\lstm-hybrid-v2\raw\<run>`.
