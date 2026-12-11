@@ -6,7 +6,7 @@
   "final_text_from_llm": 18,
   "final_text_from_template": 2,
   "all_final_texts_pass_guardrails": true,
-  "mean_flesch_reading_ease": 76.34680112361784,
+  "mean_flesch_reading_ease": 67.92317991149662,
   "deletion_test_mean_logodds_drop_top_periods": 1.1974210961724256,
   "deletion_test_mean_logodds_drop_random_periods": -0.08319666304199509,
   "deletion_test_top_beats_random_frac": 1.0,
@@ -18,5 +18,7 @@
   },
   "feature_deletion_mean_logodds_drop_top3": 2.841688705153112,
   "feature_deletion_mean_logodds_drop_random3": 0.18764910269182994,
-  "feature_deletion_top_beats_random_frac": 1.0
+  "feature_deletion_top_beats_random_frac": 1.0,
+  "mean_flesch_kincaid_grade": 7.7200322064230225,
+  "readability_note": "recomputed: decimal points no longer counted as sentence ends"
 }

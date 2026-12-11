@@ -220,7 +220,7 @@ Like the sample, give each metric a one-line definition and its formula:
 Explanation metrics:
 - **Guardrail pass rate:** the share of LLM texts kept.
 - **Faithfulness (deletion test):** hide or reset the top-3 named periods or features versus 3 random ones. If the named evidence is what the model used, the theft score should drop more for the top items.
-- **Readability:** Flesch Reading Ease (60–70 = plain English).
+- **Readability:** Flesch Reading Ease (60–70 = plain English) and Flesch-Kincaid grade level. The final LLM explanations score about 69, roughly 8th grade, against 41 (grade 13.7) for the first TinyLlama run. Mention that decimal points must not count as sentence ends; a common scorer bug that overstates readability.
 
 ### C. Experiment 1: Fixing the Collapsed LSTM (ablation)
 **Table 2: single-seed ablation** (test set, 1,446 real customers). *Source:* `results/raw/ablation_results.csv`, README "Detector results".
@@ -272,7 +272,7 @@ Key points:
 
 | Version | LLM | Texts kept from LLM | What went wrong / what changed |
 |---|---|---|---|
-| v1 (raw evidence JSON) | TinyLlama-1.1B | 19/20 passed number checks, **0/20 usable** | Described the JSON file; invented facts ("New York"); readability 42 |
+| v1 (raw evidence JSON) | TinyLlama-1.1B | 19/20 passed number checks, **0/20 usable** | Described the JSON file; invented facts ("New York"); readability 41 (grade 13.7) |
 | v2 (plain fact sentences) | TinyLlama | 9/20 | Plain English; still wrong more/less claims |
 | v2.1 (direction words in facts) | TinyLlama | 19/20, but 14 with wrong labels | Correct numbers under the wrong label |
 | v2.2 (label checks) | Qwen2.5-1.5B | 11/20 → 16/20 at the 10% rule | All kept texts hand-checked correct |
@@ -280,11 +280,11 @@ Key points:
 
 **Table 6: final results by group** (Qwen, v2.3). *Source:* `results/hard_cases_qwen/`.
 
-| Group | Real thieves | Written by LLM | First try passes | Readability | Periods: top > random | Features: top > random |
+| Group | Real thieves | Written by LLM | First try passes | Readability of LLM texts (Flesch / grade) | Periods: top > random | Features: top > random |
 |---|---|---|---|---|---|---|
-| Most confident flags | 20/20 | 18/20 | 90% | 76 | 20/20 | 20/20 |
-| Borderline flags | 5/20 | 16/20 | 75% | 77 | 11/20 | 20/20 |
-| False alarms | 0/20 | 19/20 | 95% | 77 | 14/20 | 20/20 |
+| Most confident flags | 20/20 | 18/20 | 90% | 67 / 8.1 | 20/20 | 20/20 |
+| Borderline flags | 5/20 | 16/20 | 75% | 70 / 7.5 | 11/20 | 20/20 |
+| False alarms | 0/20 | 19/20 | 95% | 69 / 7.7 | 14/20 | 20/20 |
 
 - *Figure 5: two example explanations* side by side, a strong flag and a weak one. Take them from `results/hard_cases_qwen/top/explanations.md` and `…/borderline/explanations.md`.
 - Discussion points:

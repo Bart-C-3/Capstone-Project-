@@ -75,7 +75,7 @@ The weekly CNN-LSTM folds the 1,034 days into 148 weeks × 7 days → Conv1d + B
 ## Explanation results, first version (template writer only; superseded by the sections below)
 
 - All 40 final texts passed the first guardrails, and the deletion test confirmed the named periods (40/40).
-- Readability was about 63.
+- Readability was low: Flesch about 49, grade 11.7 (corrected scale; measured on the saved run of this template style).
 - No LLM had been run yet at this point.
 
 ## Still open
@@ -153,7 +153,7 @@ Changes in `12_explain_hybrid.py`:
   - rejects wrong "higher/lower" claims about the customer's values;
   - requires the main suspicious period, at least one warning-sign value and an on-site check;
   - requires 25–160 words ending in a full sentence. Cut-off replies are first trimmed to their last full sentence.
-- **Template fallback** now writes the same plain style: readability score 74, against 61 before and 42 for TinyLlama's first run.
+- **Template fallback** now writes the same plain style: readability 70 (grade 5.4), against 49 (grade 11.7) before and 41 (grade 13.7) for TinyLlama's first run.
 - `explanation_eval.json` now has `llm_problem_counts`: why LLM attempts were rejected.
 
 Re-checking the 20 first-run TinyLlama texts with the new guardrails: **20/20 rejected**. Most common reasons:
@@ -168,7 +168,7 @@ The new prompt has not yet been run with the real TinyLlama (it can't be downloa
 
 ### Narrator v2.1: second TinyLlama run
 
-With narrator v2, TinyLlama's text was kept for 9 of 20 customers and every text read as plain English (readability 71–91). Reading those 9 still showed wrong statements that the checks missed, for example:
+With narrator v2, TinyLlama's text was kept for 9 of 20 customers and every text read as plain English (readability 75–84, about grade 6). Reading those 9 still showed wrong statements that the checks missed, for example:
 - "1012.39 kWh, which is less than … 459.97"
 - "53.93 … more than twice their usual 29.62"
 - "much higher than their typical daily use of 21.97 kWh" (21.97 is a typical honest customer's value, not this customer's)
@@ -184,7 +184,7 @@ Changes:
   - "slightly" is only allowed for small gaps;
   - "kWh in a row" and "went N kWh" are banned.
 
-Re-checking the 9 texts that passed v2: **all 9 are now rejected**, each for at least one of the errors above. A correct plain-English text still passes, and the template passes for all 40 test customers (readability 78).
+Re-checking the 9 texts that passed v2: **all 9 are now rejected**, each for at least one of the errors above. A correct plain-English text still passes, and the template passes for all 40 test customers (readability about 74, grade 5).
 
 ### Narrator v2.2: TinyLlama vs Qwen2.5-1.5B, label checks
 
@@ -193,7 +193,7 @@ Two runs with narrator v2.1 on the same 20 customers:
 | | TinyLlama-1.1B | Qwen2.5-1.5B-Instruct |
 |---|---|---|
 | Text written by LLM / template (v2.1 checks) | 19 / 1 | 12 / 8 |
-| Readability (Flesch) | ~84 | ~65 |
+| Readability of the LLM's texts (Flesch / grade) | 75 / 6.8 | 55 / 9.4 |
 | Kept texts with a value under the wrong label | 14 of 19 | 1 of 12 |
 | Main reason for rejection | – | period written as "December 2nd to December 29th" (no year) |
 
@@ -225,7 +225,7 @@ Correct texts still pass: the template and a correctly written LLM-style text pa
 Run on the sandbox's own trained model (run D) for its 20 most confident flags. The results are in `results/qwen_sandbox_run1/`.
 
 - **Writers:** Qwen wrote 11 of 20 texts; the template wrote 9. All 20 flags are real thieves. Every final text passes the checks.
-- **Accuracy:** all 11 kept Qwen texts were read by hand and are factually correct (right values, labels, directions and dates). Readability is about 71.
+- **Accuracy:** all 11 kept Qwen texts were read by hand and are factually correct (right values, labels, directions and dates). Readability of the Qwen texts is about 57 (grade 9.2).
 - **Targeted retry works:** for 2 customers, Qwen's first try dropped the year from the dates and its second try fixed it.
 - **Why texts were rejected:**
   - "significantly / far / much" for gaps under 25% (8 customers; Qwen repeats it even when told);
@@ -242,7 +242,7 @@ A second run added a prompt rule ("only use 'significantly' where the fact says 
 | Written by Qwen / template | 11 / 9 | **16 / 4** |
 | First try passes | 30% | 50% |
 | Kept Qwen texts with an error (checked by hand) | 0 of 11 | 0 of 16 |
-| Readability | ~71 | ~68 |
+| Readability of Qwen's texts (Flesch / grade) | 57 / 9.2 | 57 / 9.2 |
 
 The 5 newly kept texts were checked by hand against their evidence: all values, labels, dates and directions are correct. Their "significantly" describes 14–18% gaps.
 
@@ -283,11 +283,11 @@ For borderline flags, hiding the named periods beat hiding random periods only 5
 
 **Results (Qwen2.5-1.5B, 20 customers per group, CPU):**
 
-| Group | Real thieves | Written by Qwen | First try passes | Readability | Periods: top > random | Features: top > random |
+| Group | Real thieves | Written by Qwen | First try passes | Readability of Qwen's texts (Flesch / grade) | Periods: top > random | Features: top > random |
 |---|---|---|---|---|---|---|
-| Most confident | 20/20 | 18/20 | 90% | 76 | 20/20 | 20/20 |
-| Borderline | 5/20 | 16/20 | 75% | 77 | 11/20 | 20/20 |
-| False alarms | 0/20 | 19/20 | 95% | 77 | 14/20 | 20/20 |
+| Most confident | 20/20 | 18/20 | 90% | 67 / 8.1 | 20/20 | 20/20 |
+| Borderline | 5/20 | 16/20 | 75% | 70 / 7.5 | 11/20 | 20/20 |
+| False alarms | 0/20 | 19/20 | 95% | 69 / 7.7 | 14/20 | 20/20 |
 
 Every kept text ends with a full sentence, states the flag strength and recommends an on-site check. Results are in `results/hard_cases_qwen/`.
 
@@ -315,3 +315,20 @@ Each test set has 1,446 real customers, and the threshold is tuned on validation
 - Seed 42 reproduces the earlier single run exactly (LSTM F1 0.729, ensemble F1 0.763).
 
 `11_` and `14_` now take `--seed`; `15_multi_seed.py --seeds 42 43 44 45 46` repeats the whole detector. On a GPU this takes a few minutes.
+
+## Correction: readability scores
+
+The readability scores reported earlier were too high. The scorer counted every "." as a sentence end, including decimal points ("64.04 kWh"), so sentences looked shorter and the text easier than it was. The `textstat` library has the same flaw. `12_explain_hybrid.py` now ends a sentence only at ". ", "! ", "? " or the end of the text, and also reports the Flesch-Kincaid grade level. All saved runs in `results/` were recomputed, and the numbers above are corrected.
+
+| Explanations | Flesch reading ease | Grade level |
+|---|---|---|
+| First TinyLlama run (raw JSON input) | 41 | 13.7 |
+| Template, first version | 49 | 11.7 |
+| TinyLlama, narrator v2 / v2.1 | 79 / 75 | 6.1 / 6.8 |
+| Qwen, narrator v2.2 (sandbox runs) | 57 | 9.2 |
+| **Qwen, final version v2.3** (all 53 texts) | **69** | **7.8** |
+| Template, final version | 80 | 4.4 |
+
+(Flesch 60–70 = plain English; 70–80 = fairly easy; below 50 = university level.)
+
+The final explanations read at about 8th-grade level. TinyLlama's later texts scored easier, but most of them had wrong labels (see narrator v2.2).

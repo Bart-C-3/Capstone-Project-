@@ -869,13 +869,29 @@ def syllables(word):
     return max(1, n)
 
 
-def flesch(text):
-    sents = max(1, len(re.findall(r"[.!?]+", text)))
+def _readability_counts(text):
+    # A sentence ends at . ! ? followed by a space or the end of the text, so decimal
+    # points ("64.04 kWh") and dates are not counted as sentence ends. (An earlier
+    # version counted every "." and overstated how easy the text was.)
+    sents = max(1, len(re.findall(r"[.!?](?=\s|$)", text.strip())))
     words = re.findall(r"[A-Za-z]+", text)
+    return sents, words, sum(syllables(w) for w in words)
+
+
+def flesch(text):
+    """Flesch Reading Ease: 60-70 plain English, 70-80 fairly easy, below 50 university level."""
+    sents, words, syl = _readability_counts(text)
     if not words:
         return None
-    syl = sum(syllables(w) for w in words)
     return 206.835 - 1.015 * len(words) / sents - 84.6 * syl / len(words)
+
+
+def fk_grade(text):
+    """Flesch-Kincaid grade level (US school grade)."""
+    sents, words, syl = _readability_counts(text)
+    if not words:
+        return None
+    return 0.39 * len(words) / sents + 11.8 * syl / len(words) - 15.59
 
 
 def deletion_test(scorer, x, m, base_prob, starts, drops, rng):
@@ -1008,6 +1024,7 @@ def main():
         records.append({"CONS_NO": cid, "true_label": int(y[i]), "theft_probability": ev["theft_probability"],
                         "decision": ev["decision"], "writer": writer, "explanation": text,
                         "llm_attempts": attempts, "flesch_reading_ease": flesch(text),
+                        "flesch_kincaid_grade": fk_grade(text),
                         "deletion_drop_top": dt, "deletion_drop_random": dr})
         print(f"  {cid}  p={prob:.3f}  writer={writer}")
 
@@ -1034,6 +1051,7 @@ def main():
         "final_text_from_template": int(sum(r_["writer"] == "template" for r_ in records)),
         "all_final_texts_pass_guardrails": True,
         "mean_flesch_reading_ease": float(np.mean([r_["flesch_reading_ease"] for r_ in records])),
+        "mean_flesch_kincaid_grade": float(np.mean([r_["flesch_kincaid_grade"] for r_ in records])),
         "deletion_test_mean_logodds_drop_top_periods": float(np.mean(del_top)),
         "deletion_test_mean_logodds_drop_random_periods": float(np.mean(del_rand)),
         "deletion_test_top_beats_random_frac": float(np.mean(np.array(del_top) > np.array(del_rand))),
