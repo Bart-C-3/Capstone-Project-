@@ -1,0 +1,215 @@
+---
+title: "Explainable *Hybrid LSTM–LLM* Electricity Theft Detection"
+author: "Bart Casabona, casabob@sunypoly.edu — State University of New York Polytechnic Institute, Utica, NY 13502, United States"
+---
+
+> **How to read this draft (delete before submitting):**
+> - **Yellow highlight** = a small edit to your existing text: a typo, a broken sentence or a factual correction. Each one is also listed in the change log at the end.
+> - **Experiments and Results** is new text, so it is not highlighted.
+> - **[Bracketed bold notes]** mark where a figure goes and roughly how much space it needs. Finished figures are in the repo's `figures/` folder.
+> - Abstract and Conclusion are placeholders only; I didn't write them without your approval.
+
+# Abstract
+
+**[Abstract to be added. A draft was written earlier in the project and can be inserted once the results section is final.]**
+
+# [Introduction]{.mark}
+
+Electricity theft, often referred to as "non-technical losses” by utilities providers, is a growing global epidemic costing providers billions in losses per year. Traditionally electricity theft involves tampering with smart meters and bypassing or [altering]{.mark} readings captured by the meters. According to Dianne Plummer, a journalist for Forbes magazine, annual losses in the United States range between \$1.6 billion and \$6 billion in 2025 [[1]]{.mark}. [Globally, electric utilities lose]{.mark} roughly \$89.3 billion to \$101.2 billion annually to electricity theft and related "non-technical losses". Beyond the extreme financial repercussions utilities providers use meter data to allocate power to local grids. Users artificially lowering their readings can result in weaker local grids causing brown outs and other service issues. With advancements in smart meter technology, these meters can capture daily readings from customers and relay that back to the utilities companies. This allows for data driven detection methods to catch electricity thieves. Companies can use machine learning models to cluster customers with other customers in similar climates, building size, and usage. Comparing a suspected thief's readings to others in the cluster can allow the model to determine if the customer is a thief or not. However, these methods are [limited,]{.mark} as the models are black boxes in which investigators cannot see why a customer was flagged and only the binary output of the model’s prediction. Along with the time consumed trying to understand why a customer was flagged, site visits are costly and time consuming. While these models are fairly accurate they cannot justify their reasoning. By using a hybrid approach of deep learning models for data computation and large language models to explain why customers are being flagged, a more efficient and reasonable detection system has been created.
+
+In order to bring this idea to a reality a real set of customer data was needed. The SGCC dataset (State Grid Corporation of China) was selected as it is the industry standard dataset for electricity theft detection testing. The dataset contains 42,372 customers; daily kWh from 2014-01-01 to 2016-10-31 (1,034 days) with 3,615 labelled thieves (8.5%) and 38,757 honest customers. The SGCC dataset can be found publicly on GitHub [[2]]{.mark}. Unfortunately the dataset comes with a few challenges for researchers particularly using LLMs. The dataset suffers from [a severe class imbalance]{.mark} and about 260–325 missing days per customer on average. In addition there are extreme outliers in the data set that skew the ai model’s ability to accurately determine customer thefts.
+
+This strategy takes inspiration from multiple contemporary works. Many of the deep learning detectors used on the SGCC dataset performed incredibly well with accuracy ratings in the upper 80s and lower 90s. LLM-based detection has been tried, although far more scarce than deep learning detectors, using fine-tuned TinyLlama to classify which saw scores hovering around 80%. These works are not perfect as they heavily depend on the evaluation protocol which can vary considerably between projects. Additionally, very few to none of these detectors have been able to explain their findings in a non-technical manner.
+
+The key contribution made by this work is developing a detector with the ability to explain in basic terms the decisions made and the reasons behind them. Other contributions from this work include:
+
+- Proving that the 97% reported by a recent SGCC paper comes from oversampling before the train/test split and quantifying the gap: F1 0.937 versus about 0.73 on a fair split.
+- Building a hybrid system in which a CNN-LSTM + LightGBM ensemble makes every decision and a small LLM only narrates the evidence.
+- Designing guardrails that check every number, label, comparison and claim of strength in the LLM's text, with a template fallback.
+- Evaluating detection (5 seeds) and explanation (faithfulness tests, readability, hard cases) separately.
+
+# [Related Work]{.mark}
+
+This project is a continuation of a research project aimed at creating an explainable LLM based detector. The previous detector used TinyLlama-1.1B-Chat-v1.0 to handle all decision making and explanations.
+
+**[Note: this section is short compared with the rest. The report outline suggests 5–7 related papers and a comparison table. I haven't expanded it without your approval.]**
+
+# Methodology
+
+The first step in bringing this detector to life was formatting the SGCC data to fit the detector's needs. To get a balanced set, all thieves were paired with an equal number of randomly chosen honest customers (7,230 in total). These were split 64/16/20 into training, validation and test sets. [This setup was used for evaluating and improving on the earlier LLM based detector this project was based on.]{.mark} Compute and time restrictions [led]{.mark} to missing readings being filled in by linear interpolation with a missing-day indicator as opposed to Random Forest/Facebook Prophet method used for the previous detector. [The random sampling also fixed a loophole in the previous detector's data, where honest customers had been chosen by how few missing readings they had. This allowed the detector to "cheat" by counting missing readings.]{.mark} To achieve the most accurate readings possible two models look at each customer in different ways. A CNN-LSTM reads the usage pattern week by week while a LightGBM reads about 60 summary features, such as zero-use streaks, missing readings and recent use compared with the customer's own average. The scores are then averaged, which is used to make the decisions. This allows for more nuanced reporting than just using one model.
+
+**[Figure 1: system diagram — meter data → CNN-LSTM and LightGBM → averaged decision → evidence → LLM → guardrails → explanation (or template). Place here, about one-third of a page. Can be adapted from the poster.]**
+
+Every time the detector flags a customer, three key pieces of evidence are collected for the explanation later on[:]{.mark} the 4-week period that most influenced the LSTM, found by hiding each period in turn; the unusual features that pushed LightGBM toward "theft"; [and]{.mark} the flag rating either weak, moderate or strong, and how often flags that strong were real theft in past checks. The evidence is then compressed into a few brief sentences.
+
+**[Figure 2: daily usage of an honest customer and a labelled thief, with the thief's most suspicious period shaded (`figures/fig1_kwh_examples.png`). Place here, about one-third of a page.]**
+
+The explanations were rated at about an 8th grade reading level [using the Flesch-Kincaid grade level]{.mark}, making them comprehensible to the average adult in the United States. The original model for the detector, TinyLlama-1.1B-Chat-v1.0, was replaced with Qwen2.5-1.5B. The Qwen model was chosen due to increased reliability and [fewer]{.mark} hallucinations. The trade off of this decision was, generally speaking, the Qwen model’s explanations were more complex than the TinyLlama’s. The other major change is the LLM model now never sees the raw data or the decision logic and only sees the fact sentences given by the [detector]{.mark}. Strict guardrails were added for the LLM to decrease the chances of [false or misleading statements]{.mark}, which was a significant problem with the first detector. A text is rejected if: a number or date is not in the evidence; a label carries the wrong value ("last 90 days" followed by the overall average); a "more / less than" or "twice" claim is false for its numbers; "significantly / far / much" is used for gaps under 10%; it contradicts the decision; etc. If the model fails the first test the text is sent back with a statement that tells the model *exactly* why it was rejected. If that fails too, a fixed template writes the text, so every final output is faithful. [All of these measures ensure that every explanation the system outputs is faithful to the evidence; the LLM cannot change the decision or invent results.]{.mark}
+
+# Experiments and Results
+
+There were two main testing environments used for this detector. The local environment was contained in Windows using VS Code with Python 3.12, PyTorch 2.6 + CUDA 12.4, and a NVIDIA RTX 2060 Super (8 GB). The cloud sandbox was a 4-core CPU[ with 15 GB of RAM]{.mark}, no GPU, and was used for most reported runs. Qwen took about 1 minute per explanation on CPU.
+
+The fact that most results came from a CPU shows the detector does not need specialised hardware. The CNN-LSTM trained in about 4–5 seconds per epoch, so repeating the full detector five times took about 30 minutes. Every result reported below comes from the 1,446 test customers (723 thieves and 723 honest customers), all of whom are real. The decision threshold was chosen using the validation set only, so the test set was never seen until the final evaluation.
+
+The detector was judged with the standard classification metrics, with theft as the positive class. TP, TN, FP and FN are the true positives, true negatives, false positives and false negatives.
+
+$$\text{Accuracy} = \frac{TP + TN}{TP + TN + FP + FN} \qquad \text{Precision} = \frac{TP}{TP + FP} \qquad \text{Recall} = \frac{TP}{TP + FN}$$
+
+$$F_1 = 2 \cdot \frac{\text{Precision} \cdot \text{Recall}}{\text{Precision} + \text{Recall}} \qquad \text{MCC} = \frac{TP \cdot TN - FP \cdot FN}{\sqrt{(TP+FP)(TP+FN)(TN+FP)(TN+FN)}}$$
+
+Precision is especially important to a utility, because it is the share of site visits that actually find theft. The Matthews correlation coefficient (MCC) ranges from −1 to 1, with 0 meaning no better than guessing. It was used alongside F1 because a model that flags every customer still earns a respectable-looking F1 score, while its MCC is 0. The ROC curve shows the trade-off between catching thieves and flagging honest customers at every possible threshold, and the area under it (AUC) summarises it in one number between 0.5 (guessing) and 1 (perfect).
+
+The explanations were judged separately with three measures:
+
+1. **Guardrail pass rate:** how many of the LLM's explanations passed every check.
+2. **Deletion test:** checks that the evidence named in an explanation is the evidence the models actually used. The top three named periods or features are hidden, and the drop in the theft score is compared with hiding three random ones. If the named evidence matters, hiding it should lower the score more.
+3. **Readability:** measured with the Flesch Reading Ease score (60–70 is plain English) and the Flesch-Kincaid grade level. Decimal points such as "64.04 kWh" were not counted as the end of a sentence, a common counting mistake that makes text look easier to read than it is.
+
+## Fixing the Original LSTM
+
+The first experiment looked at why the original LSTM, built to match a recent SGCC paper, failed. The model flagged every single customer as a thief. That gave it an F1 score of 0.667, which looks acceptable, while its accuracy was 0.500, no better than flipping a coin. Two problems caused this.
+
+The first problem was how the readings were scaled before reaching the model. Each day's readings were squeezed into a range of −1 to 1, but a handful of meters report extreme values of up to about 800,000 kWh in a day. As a result, 99.3% of all readings ended up between −1.00 and −0.95. The model was effectively shown the same number over and over, and its training loss never moved from 0.6935, the value for pure guessing. The second problem was that the best version of the model was picked by F1 score. On a balanced dataset, a model that flags everyone already scores an F1 of 0.667, so the broken model looked like the best one. Switching to AUC for picking the model, and to MCC for setting the threshold, removed that problem.
+
+**[Figure 3: the scaling problem — readings after the original scaling, 99.3% piled up at −1, next to the readings after log scaling (`figures/fig2_scaling.png`). Place here, about one-quarter of a page.]**
+
+**Table 1.** Fixing the original LSTM (test set, 1,446 customers, one run).
+
+| Model | Input scaling | Accuracy | F1 | AUC | MCC |
+|---|---|---|---|---|---|
+| Original paper LSTM | Original (−1 to 1) | 0.500 | 0.667 | — | 0.000 |
+| Paper LSTM, fixed (1 epoch only) | Log scaled | 0.613 | 0.649 | 0.686 | 0.232 |
+| Weekly CNN-LSTM | Original (−1 to 1) | 0.735 | 0.729 | 0.822 | 0.471 |
+| Weekly CNN-LSTM | Log scaled, per customer | 0.709 | 0.694 | 0.780 | 0.420 |
+| Weekly CNN-LSTM | Log scaled | 0.720 | 0.692 | 0.796 | 0.447 |
+
+As Table 1 shows, once the scaling was fixed the paper's LSTM started learning within a single epoch. It was trained for one epoch only, because each epoch took over 20 minutes on the CPU. The weekly CNN-LSTM, which looks at the data one week at a time, performed best with an AUC of 0.822. It even works with the original scaling, because one of its layers (batch normalisation) stretches the squeezed values back out. The three CNN-LSTM versions were within about 0.04 AUC of each other, which is about as much as results vary between runs, so the version that scored highest on the validation set was kept.
+
+## Reproducing the Published 97%
+
+A recent SGCC paper by Elshennawy et al. reported 97% accuracy for an LSTM [[3]]{.mark}. Reading their method showed that they created synthetic thieves to balance the dataset (oversampling) before splitting it into training and test sets. That means the test set was full of synthetic customers made by blending real thieves who were also in the training set. To test this, their process was repeated with the CNN-LSTM, using SMOTE in place of their LoRAS method; both create synthetic thieves by blending similar real ones. The repeated setup matched their numbers exactly: 77,514 customers after oversampling and 15,503 in the test set.
+
+**Table 2.** The same CNN-LSTM tested in different ways.
+
+| How the data was split | Test customers | Accuracy | F1 | AUC |
+|---|---|---|---|---|
+| Paper's method: oversample, then split | 15,503 (91% of thieves synthetic) | 0.937 | 0.937 | 0.978 |
+| Paper's method, scored on real customers only | 1,446 | 0.867 | 0.857 | 0.935 |
+| Fair: random 50/50 sample, split first (this project) | 1,446 real | 0.735 | 0.729 | 0.822 |
+| Fair: all 42,372 customers, oversampling training data only | 8,475 real (8.5% thieves) | 0.915 | 0.447 | 0.834 |
+| Elshennawy et al. (as reported) | 15,503 | 0.970 | 0.971 | — |
+
+Changing only the order of oversampling and splitting raised the F1 score from 0.729 to 0.937, close to the published result. Even the real thieves in that test set scored higher (F1 0.857), because synthetic copies of them had leaked into the training data. This shows that most of the published 97% comes from how the model was tested, not from the model itself. The last row uses every customer in the dataset, where only 8.5% are thieves, as in real life. Its F1 score drops to 0.447 even though its AUC is slightly higher. When thieves are rare, even a few false alarms outnumber the real thefts found. This is why results from different setups are best compared using AUC.
+
+## The Final Detector over Five Runs
+
+A single training run can be lucky or unlucky, so the final detector was trained and tested five times with different random seeds. Each run used a different random sample of honest customers, a different split of the data and different starting weights for the network. Table 3 gives the average and spread of the five runs.
+
+**Table 3.** Test results over five runs (average ± standard deviation).
+
+| Model | Accuracy | F1 | Precision | Recall | AUC | MCC |
+|---|---|---|---|---|---|---|
+| CNN-LSTM alone | 0.746 ± 0.019 | 0.740 ± 0.020 | 0.760 ± 0.039 | 0.723 ± 0.046 | 0.832 ± 0.017 | 0.494 ± 0.040 |
+| LightGBM alone | 0.706 ± 0.018 | 0.693 ± 0.027 | 0.733 ± 0.060 | 0.669 ± 0.095 | 0.795 ± 0.013 | 0.421 ± 0.036 |
+| **Ensemble (final detector)** | **0.764 ± 0.021** | **0.764 ± 0.027** | **0.766 ± 0.038** | **0.767 ± 0.073** | **0.851 ± 0.014** | **0.532 ± 0.039** |
+
+The ensemble, which averages the CNN-LSTM and LightGBM scores, came out on top on every measure. It beat the CNN-LSTM on its own in all five runs, improving the F1 score by 0.009 to 0.049 and the AUC by 0.011 to 0.024. LightGBM alone was the weakest model, yet adding it helped every time. This suggests the two models make different mistakes: the CNN-LSTM follows the shape of the usage over time, while LightGBM looks at summary numbers such as zero-use streaks and missing readings. Single runs ranged from an F1 of 0.726 to 0.795, which is why the average of several runs is the fairer number to report.
+
+**[Figure 4: ROC curves for the ensemble, CNN-LSTM and LightGBM, first run (`figures/fig3_roc.png`). Place here, about one-third of a page, half width. Figure 5 can sit beside it.]**
+
+Figure 4 shows the ROC curves for one of the runs. The ensemble's curve (AUC 0.840) sits above the CNN-LSTM (0.822) and LightGBM (0.784) across most of the chart. The marked point is where the ensemble's threshold was set: it catches 84% of thieves while flagging 36% of honest customers.
+
+**[Figure 5: confusion matrix of the ensemble for the same run (`figures/fig4_confusion.png`). Place here, about one-quarter of a page.]**
+
+Figure 5 breaks this down. Of the 723 thieves, 605 were flagged and 118 were missed. Of the 723 honest customers, 466 were cleared and 257 were flagged by mistake, so 70% of all flags were real thefts. The threshold leans towards catching thieves rather than avoiding false alarms. A utility that wanted fewer wasted site visits could raise it, at the cost of missing more theft. Each explanation includes this information as the flag's strength. On the validation customers, 53% of weak flags, 74% of moderate flags and 90% of strong flags were real theft.
+
+## Explanation Quality
+
+The explanation side of the system went through several rounds of testing, with 20 flagged customers per round. Every explanation was checked automatically, and samples were also read by hand. Table 4 shows how each change fixed a problem the previous version let through.
+
+**Table 4.** How the explanations improved (20 flagged customers per round).
+
+| Version | Language model | Explanations kept | Main problem found |
+|---|---|---|---|
+| First version (raw data given to the LLM) | TinyLlama-1.1B | 20/20 passed the number checks, but none were usable | Described the data file instead of the customer, invented details such as a location, and was cut off mid-sentence; grade 13.7 reading level |
+| Plain fact sentences given instead | TinyLlama-1.1B | 9/20 | Readable, but often said "more" where the number was less |
+| "More/less" written into the facts | TinyLlama-1.1B | 19/20, but 14 had a number under the wrong label | Correct numbers attached to the wrong description |
+| Same prompt and checks | Qwen2.5-1.5B | 12/20, 1 with a wrong label | Wrote dates without the year |
+| Label checks and a retry that explains the rejection | Qwen2.5-1.5B | 11/20, then 16/20 once "significantly" was allowed for gaps of 10% or more | All kept explanations checked by hand and correct |
+| Final version: flag strength, honest weak cases | Qwen2.5-1.5B | 18/20 on confident flags | See Table 5 |
+
+The first version showed why the guardrails are needed. It passed the number checks on 95% of first attempts, yet none of its explanations could be used. They described the structure of the data file and made up details, such as a customer living in New York, that a number check cannot catch.
+
+The comparison between TinyLlama and Qwen settled the choice of model. With the same instructions and checks, TinyLlama wrote fluent text, but 14 of its 19 kept explanations placed a correct number under the wrong label. For example, it wrote "In the last 90 days they used 156.13 kWh a day", when 156.13 kWh was the customer's overall average. Qwen made this mistake in 1 of 12 kept explanations. A reader has no way to catch an error like this, so Qwen2.5-1.5B replaced TinyLlama. TinyLlama had been used at the start because earlier LLM-based theft detection work used it [[4]]{.mark}.
+
+A detector that only explains its confident decisions well is not enough, so the final version was tested on three groups of 20 flagged customers:
+
+- the detector's most confident flags;
+- borderline flags just above the threshold;
+- false alarms, where honest customers were flagged.
+
+**Table 5.** Final explanation results by group (Qwen2.5-1.5B).
+
+| Group | Real thieves | Written by the LLM | Passed first try | Reading level (Flesch / grade) | Named periods confirmed | Named warning signs confirmed |
+|---|---|---|---|---|---|---|
+| Most confident flags | 20/20 | 18/20 | 90% | 67 / 8.1 | 20/20 | 20/20 |
+| Borderline flags | 5/20 | 16/20 | 75% | 70 / 7.5 | 11/20 | 20/20 |
+| False alarms | 0/20 | 19/20 | 95% | 69 / 7.7 | 14/20 | 20/20 |
+
+Across the three groups, the LLM wrote 53 of the 60 explanations and the template wrote the other 7. Every final explanation passed all the checks: it ended with a full sentence, stated how strong the flag was, and recommended an on-site check. The deletion test confirmed the warning signs named in all 60 explanations. For confident flags, hiding the top three warning signs lowered the theft score far more than hiding three random features (a log-odds drop of 2.84 against 0.19).
+
+The named time periods were reliable for confident flags (20 of 20) but much weaker for borderline ones (11 of 20). For those customers, hiding any 4-week period changed the score by a similar amount, so no single period really stood out. This finding changed the final design: a time period is only mentioned when it clearly stands out from the rest of the customer's history. Otherwise the explanation says that no single time period stands out.
+
+The LLM's explanations averaged a Flesch Reading Ease of 68.6, about an 8th grade reading level, compared with a grade 13.7 level for the first version. The template's explanations were easier still (grade 4.4), but read as stiff and repetitive. Weak flags were always described as weak, together with how often such flags were real theft. False alarms were described as warning signs that need an on-site check, never as proof. The one gap is that three false alarms with strong scores (up to 0.92) were still described as strong flags. The explanation can only report what the detector saw, though it does state that about 1 in 10 strong flags turns out not to be theft.
+
+**[Figure 6: two example explanations shown as text boxes — one strong flag and one weak flag. Place here, about one-third to one-half of a page. Suggested texts below; quote them word for word.]**
+
+> **Strong flag** (score 0.99, real thief): "This customer has been flagged as a possible electricity thief, with a strong score of 99%. In past checks, about 9 in 10 flags this strong were real theft. The most suspicious time was 2014-05-21 to 2014-06-17, when the customer used 63.44 kWh a day, significantly less than their usual 107.37 kWh. The highest daily use was 255.37 kWh, much higher than a typical honest customer's 21.97 kWh. […] These are warning signs, not proof, so someone should check the meter on site."
+>
+> **Weak flag** (score 0.42, real thief): "This customer has been flagged as a possible electricity thief, but it is only a weak flag with a score of 42%. In past checks, about 5 in 10 flags this weak were real theft. No single time period stands out. The main warning sign is a day-to-day similarity score of 0.95 for this customer, which is higher than the 0.77 of a typical honest customer. These are warning signs, not proof, so someone should check the meter on site before drawing any conclusion."
+
+## Limitations
+
+These results come with a few limitations:
+- **Missing readings:** filled by straight-line interpolation rather than the Random Forest/Prophet method used before, because of the compute limits described in the methodology.
+- **The paper's LSTM:** trained for only one epoch, so Table 1 shows that it can learn, not how well.
+- **Flag-strength rates:** the weak, moderate and strong rates were measured on a balanced set. Where theft is rarer, fewer flags of each strength would be real theft.
+- **Dataset bias:** many of the most confident flags were very large consumers, which may reflect how the SGCC labels were assigned rather than how theft looks everywhere.
+- **No human testing:** the explanations have not yet been tested with real investigators, and all results come from a single dataset.
+
+# Conclusion
+
+**[Conclusion to be added.]**
+
+# References
+
+[1] D. Plummer, "Electricity theft: economic burden and sustainability risks," *Forbes*, Feb. 21, 2025. [Online]. Available: https://www.forbes.com/sites/dianneplummer/2025/02/21/electricity-theft-economic-burden-and-sustainability-risks/ [*(title written from the URL; check it against the article)*]{.mark}
+
+[[2] henryRDlab, "ElectricityTheftDetection" (SGCC dataset), GitHub. [Online]. Available: https://github.com/henryRDlab/ElectricityTheftDetection]{.mark}
+
+[[3] N. M. Elshennawy, D. M. Ibrahim and A. M. Gab Allah, "An efficient electricity theft detection based on deep learning," *Scientific Reports*, vol. 15, art. no. 12866, 2025, doi: 10.1038/s41598-025-93140-z.]{.mark}
+
+[[4] Alkhanafseh et al., "LLM-Based Electricity Theft Detection," in *Proc. IEEE Texas Power and Energy Conference (TPEC)*, 2026. *(Complete the author list and pages from the PDF.)*]{.mark}
+
+---
+
+# Change log: edits to your existing text
+
+1. **"Intro" → "Introduction" and "Related works" → "Related Work":** the section names required by the assignment.
+2. **"bypassing or alerting readings" → "altering":** typo.
+3. **"Globally electric utilities globally lose" → "Globally, electric utilities lose":** repeated word.
+4. **"However, these methods are as the models are black boxes" → "these methods are limited, as the models are black boxes":** a word was missing.
+5. **"several class imbalances" → "a severe class imbalance":** SGCC has one imbalance (8.5% thieves).
+6. **Citation markers [1] and [2] added** after the Forbes figures and the GitHub mention.
+7. **Methodology, broken sentence:** "evaluating and improving on the current LLM based detector this project was based on." was a fragment, so I made it a full sentence.
+8. **"lead" → "led":** past tense.
+9. **The loophole sentence:** it read as if interpolation fixed the "cheating", but random sampling of honest customers did. I reworded it to say so.
+10. **Evidence list:** colon and "and" added so the three items read as one list.
+11. **"rated … by Textstat" → "using the Flesch-Kincaid grade level" (factual fix):** Textstat counts decimal points as sentence ends and overstates readability. The corrected 8th grade figure comes from our own fixed count, not from Textstat.
+12. **"less hallucinations" → "fewer":** grammar.
+13. **"fact sentences given by the DL model" → "by the detector":** the fact sentences are written by the system's code from the models' evidence, not by the deep learning model itself.
+14. **"decrease the chances of false positives" → "false or misleading statements" (factual fix):** a false positive is an honest customer flagged as a thief, which the guardrails don't affect. The guardrails stop wrong statements in the explanations.
+15. **"ensure the LLM cannot hallucinate results to fit accuracy and F1 quotas" → reworded (factual fix):** the LLM never affects accuracy or F1. What the measures ensure is that explanations stay faithful and the LLM cannot change the decision.
+16. **"with 15 GB of RAM" added** to the sandbox description.
+17. **Added:** placeholder headings for Abstract and Conclusion, figure placeholders in the Methodology, and references [2]–[4].
