@@ -4,6 +4,7 @@ author: "Bart Casabona, casabob@sunypoly.edu — State University of New York Po
 ---
 
 > **How to read this draft (delete before submitting):**
+>
 > - **Yellow highlight** = a small edit to your existing text: a typo, a broken sentence or a factual correction. Each one is also listed in the change log at the end.
 > - **Experiments and Results** is new text, so it is not highlighted.
 > - **[Bracketed bold notes]** mark where a figure goes and roughly how much space it needs. Finished figures are in the repo's `figures/` folder.
@@ -48,7 +49,7 @@ The explanations were rated at about an 8th grade reading level [using the Flesc
 
 # Experiments and Results
 
-There were two main testing environments used for this detector. The local environment was contained in Windows using VS Code with Python 3.12, PyTorch 2.6 + CUDA 12.4, and a NVIDIA RTX 2060 Super (8 GB). The cloud sandbox was a 4-core CPU[ with 15 GB of RAM]{.mark}, no GPU, and was used for most reported runs. Qwen took about 1 minute per explanation on CPU.
+There were two main testing environments used for this detector. The local environment was contained in Windows using VS Code with Python 3.12, PyTorch 2.6 + CUDA 12.4, and a NVIDIA RTX 2060 Super (8 GB). The cloud sandbox was a 4-core CPU [with 15 GB of RAM]{.mark}, no GPU, and was used for most reported runs. Qwen took about 1 minute per explanation on CPU.
 
 The fact that most results came from a CPU shows the detector does not need specialised hardware. The CNN-LSTM trained in about 4–5 seconds per epoch, so repeating the full detector five times took about 30 minutes. Every result reported below comes from the 1,446 test customers (723 thieves and 723 honest customers), all of whom are real. The decision threshold was chosen using the validation set only, so the test set was never seen until the final evaluation.
 
@@ -172,6 +173,7 @@ The LLM's explanations averaged a Flesch Reading Ease of 68.6, about an 8th grad
 ## Limitations
 
 These results come with a few limitations:
+
 - **Missing readings:** filled by straight-line interpolation rather than the Random Forest/Prophet method used before, because of the compute limits described in the methodology.
 - **The paper's LSTM:** trained for only one epoch, so Table 1 shows that it can learn, not how well.
 - **Flag-strength rates:** the weak, moderate and strong rates were measured on a balanced set. Where theft is rarer, fewer flags of each strength would be real theft.
