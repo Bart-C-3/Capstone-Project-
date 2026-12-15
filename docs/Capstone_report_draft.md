@@ -6,9 +6,9 @@ author: "Bart Casabona, casabob@sunypoly.edu — State University of New York Po
 > **How to read this draft (delete before submitting):**
 >
 > - **Yellow highlight** = a small edit to your existing text: a typo, a broken sentence or a factual correction. Each one is also listed in the change log at the end.
-> - **Related Work** (after your opening two sentences) and **Experiments and Results** are new text, so they are not highlighted.
+> - **Related Work** (after your opening two sentences), **Experiments and Results** and **Conclusion** are new text, so they are not highlighted.
 > - **[Bracketed bold notes]** mark where a figure goes and roughly how much space it needs. Finished figures are in the repo's `figures/` folder.
-> - Abstract and Conclusion are placeholders only; I didn't write them without your approval.
+> - The Abstract is still a placeholder. Figure 6 is inserted; the other figures are still placeholders.
 
 # Abstract
 
@@ -194,11 +194,7 @@ The named time periods were reliable for confident flags (20 of 20) but much wea
 
 The LLM's explanations averaged a Flesch Reading Ease of 68.6, about an 8th grade reading level, compared with a grade 13.7 level for the first version. The template's explanations were easier still (grade 4.4), but read as stiff and repetitive. Weak flags were always described as weak, together with how often such flags were real theft. False alarms were described as warning signs that need an on-site check, never as proof. The one gap is that three false alarms with strong scores (up to 0.92) were still described as strong flags. The explanation can only report what the detector saw, though it does state that about 1 in 10 strong flags turns out not to be theft. [Figure 6 shows one strong and one weak example.]{.mark}
 
-**[Figure 6: two example explanations shown as text boxes — one strong flag and one weak flag. Place here, about one-third to one-half of a page. Suggested texts below; quote them word for word.]**
-
-> **Strong flag** (score 0.99, real thief): "This customer has been flagged as a possible electricity thief, with a strong score of 99%. In past checks, about 9 in 10 flags this strong were real theft. The most suspicious time was 2014-05-21 to 2014-06-17, when the customer used 63.44 kWh a day, significantly less than their usual 107.37 kWh. The highest daily use was 255.37 kWh, much higher than a typical honest customer's 21.97 kWh. […] These are warning signs, not proof, so someone should check the meter on site."
->
-> **Weak flag** (score 0.42, real thief): "This customer has been flagged as a possible electricity thief, but it is only a weak flag with a score of 42%. In past checks, about 5 in 10 flags this weak were real theft. No single time period stands out. The main warning sign is a day-to-day similarity score of 0.95 for this customer, which is higher than the 0.77 of a typical honest customer. These are warning signs, not proof, so someone should check the meter on site before drawing any conclusion."
+![Fig. 6. Two explanations written by Qwen2.5-1.5B, quoted word for word from the hard-case tests: a strong flag (top) and a weak flag (bottom). Both customers are labelled thieves.](../figures/fig5_example_explanations.png){width=6.5in}
 
 ## Limitations
 
@@ -212,7 +208,29 @@ These results come with a few limitations:
 
 # Conclusion
 
-**[Conclusion to be added.]**
+Electricity theft costs utilities billions of dollars a year, and the detectors built to catch it leave investigators with only a yes or no answer. This project set out to build a detector that can also explain, in plain English, why each customer was flagged. The final system splits the work in two. A CNN-LSTM and a LightGBM model make every decision, and a small language model, Qwen2.5-1.5B, only rewrites the evidence behind each decision into a short explanation that is checked before anyone reads it.
+
+Getting there meant first understanding why the starting detector failed. The original LSTM flagged every customer because its scaling squeezed 99.3% of readings into almost the same value, and because the best model was picked by F1 score, which rewards flagging everyone. The published 97% that the LSTM was built to match turned out to depend on how it was tested. Creating synthetic thieves before splitting the data put blends of training thieves into the test set, and the same model's F1 score fell from 0.937 to 0.729 once the data was split first. On a fair split of real customers, the final ensemble reached an F1 score of 0.764 ± 0.027 and an AUC of 0.851 ± 0.014 over five runs, and it beat the CNN-LSTM alone in every run.
+
+On the explanation side, every final explanation passed the guardrail checks, stated how strong the flag was and recommended an on-site check. The language model wrote 53 of the 60 hard-case explanations and the template wrote the rest. The warning signs named in all 60 were confirmed by the detector itself, and the reading level dropped from grade 13.7 in the first version to about grade 8. Choosing Qwen over TinyLlama mattered most: TinyLlama put a correct number under the wrong label in 14 of 19 explanations, a mistake a reader has no way to catch, while Qwen did so once in 12. Table 7 summarizes how the system changed from its first version to its last.
+
+**Table 7.** The system's first version compared with its final version.
+
+| | First version | Final version |
+|---|---|---|
+| Detector | Original LSTM; flagged every customer (accuracy 0.500, F1 0.667) | CNN-LSTM + LightGBM ensemble; F1 0.764 ± 0.027, AUC 0.851 ± 0.014 over five runs |
+| Honest customers used | Those with the fewest missing days | A random sample |
+| Language model | TinyLlama-1.1B, given the raw data | Qwen2.5-1.5B, given only fact sentences from the evidence |
+| Usable explanations | 0 of 20 | 60 of 60 passed every check (53 by the LLM, 7 by the template) |
+| Reading level | Grade 13.7 | About grade 8 (Flesch Reading Ease 68.6) |
+
+There are several directions for future work:
+
+- **Testing with investigators:** the most important next step is to give the explanations to real investigators and measure whether they make decisions and site visits faster and more accurate.
+- **Realistic theft rates:** the flag-strength rates (about 5, 7 and 9 in 10 for weak, moderate and strong flags) were measured on a balanced set and should be recalibrated to the theft rate a utility actually sees.
+- **More compute:** with a GPU, the Random Forest/Prophet method could replace straight-line interpolation for missing readings, and the paper's LSTM could be trained fully instead of for one epoch.
+- **Other datasets:** every result here comes from SGCC, so the detector and its explanations should be tested on other utilities' data, which would also show whether the lean towards large consumers is a quirk of SGCC's labels.
+- **An investigator-facing tool:** showing each explanation next to the customer's usage chart, with the suspicious period marked, would make the evidence easier to check at a glance.
 
 # References
 
@@ -251,3 +269,5 @@ These results come with a few limitations:
 17. **Added:** placeholder headings for Abstract and Conclusion, figure placeholders in the Methodology, and references [2]–[4].
 18. **Related Work written** from the four papers you supplied: one subsection per paper, a short summary and a comparison table (Table 1). Your two opening sentences are kept as they were.
 19. **Numbering:** references are now numbered by first appearance, so Elshennawy et al. moved from [3] to [5] and Alkhanafseh et al. from [4] to [6]; the citations in Experiments and Results were updated. Petrlik et al. [3] and Pamir et al. [4] were added, and the author list for [6] is now complete. The results tables are now Tables 2–6 because Table 1 is the related-work comparison.
+20. **Conclusion written:** a summary of the detector and explanation results, Table 7 (first version against final version) and future work.
+21. **Figure 6 inserted:** the two example explanations are now a figure (`figures/fig5_example_explanations.png`, made by `scripts/19_explanation_figure.py`). The texts are read straight from the saved results, so they match word for word; the strong-flag example is now shown in full instead of with "[…]".
