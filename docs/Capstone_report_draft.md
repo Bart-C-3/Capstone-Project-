@@ -6,7 +6,7 @@ author: "Bart Casabona, casabob@sunypoly.edu — State University of New York Po
 > **How to read this draft (delete before submitting):**
 >
 > - **Yellow highlight** = a small edit to your existing text: a typo, a broken sentence or a factual correction. Each one is also listed in the change log at the end.
-> - **Experiments and Results** is new text, so it is not highlighted.
+> - **Related Work** (after your opening two sentences) and **Experiments and Results** are new text, so they are not highlighted.
 > - **[Bracketed bold notes]** mark where a figure goes and roughly how much space it needs. Finished figures are in the repo's `figures/` folder.
 > - Abstract and Conclusion are placeholders only; I didn't write them without your approval.
 
@@ -33,7 +33,37 @@ The key contribution made by this work is developing a detector with the ability
 
 This project is a continuation of a research project aimed at creating an explainable LLM based detector. The previous detector used TinyLlama-1.1B-Chat-v1.0 to handle all decision making and explanations.
 
-**[Note: this section is short compared with the rest. The report outline suggests 5–7 related papers and a comparison table. I haven't expanded it without your approval.]**
+Electricity theft detection on smart meter data has moved from classical machine learning, to deep learning, and most recently to large language models. The four studies below were chosen because they all use the SGCC dataset, which makes their methods directly comparable to this project. Each is summarized by what it did, what it reported, and what it leaves open. Table 1 compares them side by side.
+
+## A. *Electricity Theft Detection Using Machine Learning* (Petrlik et al., 2022)
+
+Petrlik et al. compared five classical machine learning models on the SGCC dataset [3]. Missing readings were filled by interpolation, outliers were corrected with the three-sigma rule, and each customer was reduced to seven summary statistics such as the mean, standard deviation, skewness and entropy. The data was balanced with a mix of oversampling and undersampling, and the resulting 33,009 samples were split 80/20 into training and test sets. A support vector machine (SVM) performed best with 81% accuracy, followed by random forest (80%), k-nearest neighbors (79%), logistic regression (69%) and naive Bayes (68%). Accuracy hides how the thieves themselves were handled, however. The SVM caught 64% of the thieves in the test set, for a theft-class F1 score of 0.69, while logistic regression and naive Bayes caught only 11% and 9%. Like every detector in this section, the output is a theft or no-theft label with no reason given.
+
+## B. *Electricity Theft Detection for Energy Optimization Using Deep Learning Models* (Pamir et al., 2023)
+
+Pamir et al. proposed SSA–GCAE–CSLSTM, a deep learning detector built from three parts [4]. A gated convolutional autoencoder (GCAE) compresses each customer's readings into a smaller set of features, the salp swarm algorithm (SSA) tunes the model's hyperparameters automatically, and an LSTM makes the final classification. Missing readings were filled by linear interpolation, outliers were removed with the three-sigma rule, and readings were Min-Max scaled. Rather than creating synthetic thieves, the authors weighted the two classes in the loss function (cost-sensitive learning), arguing that SMOTE leads to overfitting and random undersampling throws away useful data. On an 80/20 split the model reached 92.25% accuracy, 99.45% precision and an AUC of 0.711. The limitation is the measure itself. Because about 91.5% of SGCC customers are honest, a model that labels everyone honest already scores close to 91.5% accuracy. The paper shows this directly: a plain LSTM trained on the imbalanced data reached 91.22% accuracy with an AUC of 0.509, no better than chance, because it labelled thieves as honest. The AUC of 0.711 is therefore the fairer summary of the proposed model.
+
+## C. *An Efficient Electricity Theft Detection Based on Deep Learning* (Elshennawy et al., 2025)
+
+Elshennawy et al. combined convolutional neural networks (CNN) and LSTMs to detect theft on the SGCC dataset [5]. Missing readings were filled with the most common value, readings were Min-Max scaled to the range −1 to 1, and the class imbalance was solved with LoRAS, an oversampling method that creates synthetic thieves by blending real ones. The balanced data was then split 80/20 into training and test sets. Their LSTM reported 97.01% accuracy and an F1 score of 0.971, 1% above the best previous result on the dataset. This was the result the original LSTM in this project was built to match. The limitation is the order of the steps. Because oversampling happened before the split, most thieves in the test set are blends of thieves the model trained on. When this project reproduced their setup, about 91% of the test thieves were synthetic, and the same model's F1 score fell from 0.937 to 0.729 once the data was split before oversampling (see Experiments and Results). Their Min-Max scaling also caused the first LSTM in this project to fail, as explained in the same section.
+
+## D. *LLM-Based Electricity Theft Detection* (Alkhanafseh et al., 2026)
+
+Alkhanafseh et al. used large language models as the detector itself [6]. Nine instruction-tuned LLMs were fine-tuned with QLoRA, which trains less than 3% of each model's parameters. Each customer's 1,034 daily readings were compressed into a short list of features, including statistics, trends, zero-use streaks and monthly and weekday profiles, and the model answered with a single token: 1 for theft or 0 for normal. Missing readings were filled by a Random Forest model for short gaps and Facebook Prophet for long ones. The data was balanced by keeping every thief and the 3,615 honest customers with the fewest missing readings (7,230 in total), then split 80/10/10. Falcon-7B-Instruct performed best with 84.0% accuracy and an F1 score of 0.825. TinyLlama-1.1B, the smallest model, scored 80.9% accuracy and an F1 score of 0.805 and trained the fastest. For each account the system also produces a one-page report with the decision, key statistics and usage plots for an analyst to review. The earlier detector this project continues followed this design, with TinyLlama making the decisions. Two limitations shaped this project. First, the LLM's answer is restricted to 0 or 1, so it cannot say why a customer was flagged, and the report leaves it to the analyst to work out which statistics mattered. Second, choosing honest customers by how few readings they miss makes missing data itself a sign of theft. In this project's tests, counting missing days alone separated thieves from honest customers with an AUC of 0.96 under that selection.
+
+## E. Summary
+
+Two patterns stand out across these studies. First, the reported results depend heavily on how each detector was tested. Accuracy on imbalanced data, oversampling before the split, and selecting honest customers by missing data all raise the reported numbers without making the detector better, so the 81% to 97% range in Table 1 cannot be compared directly. Second, none of the detectors explains its decisions in plain language. This project addresses both. The detector is tested on a fair split of randomly sampled customers and reported with AUC, and the deep learning models make every decision while a small LLM only explains the evidence behind them.
+
+**Table 1.** Related work on the SGCC dataset compared with this project.
+
+| Study | Detector | Missing data and balancing | Reported result | Explains its flags? |
+|----------------------|-------------------|-------------------------|-------------------|-----------------|
+| Petrlik [3], 2022 | SVM on 7 summary statistics | Interpolation; over- and undersampling | 81% accuracy; theft-class F1 0.69 | No |
+| Pamir [4], 2023 | SSA–GCAE–CSLSTM | Linear interpolation; class weights | 92.25% accuracy; AUC 0.711 | No |
+| Elshennawy [5], 2025 | CNN and LSTM | Most common value; LoRAS before the split | 97.01% accuracy; F1 0.971 | No |
+| Alkhanafseh [6], 2026 | Fine-tuned LLMs (Falcon-7B best) | Random Forest + Prophet; honest customers with fewest missing days | F1 0.825 (Falcon-7B), 0.805 (TinyLlama) | No; a statistics report per account |
+| This project | CNN-LSTM + LightGBM; LLM explains only | Linear interpolation + missing-day flag; random sample of honest customers | F1 0.764 ± 0.027; AUC 0.851 ± 0.014 | Yes; plain-English text checked against the evidence |
 
 # Methodology
 
@@ -75,7 +105,7 @@ The first problem was how the readings were scaled before reaching the model. Ea
 
 **[Figure 3: the scaling problem — readings after the original scaling, 99.3% piled up at −1, next to the readings after log scaling (`figures/fig2_scaling.png`). Place here, about one-quarter of a page.]**
 
-**Table 1.** Fixing the original LSTM (test set, 1,446 customers, one run).
+**Table 2.** Fixing the original LSTM (test set, 1,446 customers, one run).
 
 | Model | Input scaling | Accuracy | F1 | AUC | MCC |
 |---|---|---|---|---|---|
@@ -85,13 +115,13 @@ The first problem was how the readings were scaled before reaching the model. Ea
 | Weekly CNN-LSTM | Log scaled, per customer | 0.709 | 0.694 | 0.780 | 0.420 |
 | Weekly CNN-LSTM | Log scaled | 0.720 | 0.692 | 0.796 | 0.447 |
 
-As Table 1 shows, once the scaling was fixed the paper's LSTM started learning within a single epoch. It was trained for one epoch only, because each epoch took over 20 minutes on the CPU. The weekly CNN-LSTM, which looks at the data one week at a time, performed best with an AUC of 0.822. It even works with the original scaling, because one of its layers (batch normalisation) stretches the squeezed values back out. The three CNN-LSTM versions were within about 0.04 AUC of each other, which is about as much as results vary between runs, so the version that scored highest on the validation set was kept.
+As Table 2 shows, once the scaling was fixed the paper's LSTM started learning within a single epoch. It was trained for one epoch only, because each epoch took over 20 minutes on the CPU. The weekly CNN-LSTM, which looks at the data one week at a time, performed best with an AUC of 0.822. It even works with the original scaling, because one of its layers (batch normalisation) stretches the squeezed values back out. The three CNN-LSTM versions were within about 0.04 AUC of each other, which is about as much as results vary between runs, so the version that scored highest on the validation set was kept.
 
 ## Reproducing the Published 97%
 
-A recent SGCC paper by Elshennawy et al. reported 97% accuracy for an LSTM [[3]]{.mark}. Reading their method showed that they created synthetic thieves to balance the dataset (oversampling) before splitting it into training and test sets. That means the test set was full of synthetic customers made by blending real thieves who were also in the training set. To test this, their process was repeated with the CNN-LSTM, using SMOTE in place of their LoRAS method; both create synthetic thieves by blending similar real ones. The repeated setup matched their numbers exactly: 77,514 customers after oversampling and 15,503 in the test set.
+A recent SGCC paper by Elshennawy et al. reported 97% accuracy for an LSTM [[5]]{.mark}. Reading their method showed that they created synthetic thieves to balance the dataset (oversampling) before splitting it into training and test sets. That means the test set was full of synthetic customers made by blending real thieves who were also in the training set. To test this, their process was repeated with the CNN-LSTM, using SMOTE in place of their LoRAS method; both create synthetic thieves by blending similar real ones. The repeated setup matched their numbers exactly: 77,514 customers after oversampling and 15,503 in the test set.
 
-**Table 2.** The same CNN-LSTM tested in different ways.
+**Table 3.** The same CNN-LSTM tested in different ways.
 
 | How the data was split | Test customers | Accuracy | F1 | AUC |
 |---|---|---|---|---|
@@ -101,13 +131,13 @@ A recent SGCC paper by Elshennawy et al. reported 97% accuracy for an LSTM [[3]]
 | Fair: all 42,372 customers, oversampling training data only | 8,475 real (8.5% thieves) | 0.915 | 0.447 | 0.834 |
 | Elshennawy et al. (as reported) | 15,503 | 0.970 | 0.971 | — |
 
-As Table 2 shows, changing only the order of oversampling and splitting raised the F1 score from 0.729 to 0.937, close to the published result. Even the real thieves in that test set scored higher (F1 0.857), because synthetic copies of them had leaked into the training data. This shows that most of the published 97% comes from how the model was tested, not from the model itself. The last row uses every customer in the dataset, where only 8.5% are thieves, as in real life. Its F1 score drops to 0.447 even though its AUC is slightly higher. When thieves are rare, even a few false alarms outnumber the real thefts found. This is why results from different setups are best compared using AUC.
+As Table 3 shows, changing only the order of oversampling and splitting raised the F1 score from 0.729 to 0.937, close to the published result. Even the real thieves in that test set scored higher (F1 0.857), because synthetic copies of them had leaked into the training data. This shows that most of the published 97% comes from how the model was tested, not from the model itself. The last row uses every customer in the dataset, where only 8.5% are thieves, as in real life. Its F1 score drops to 0.447 even though its AUC is slightly higher. When thieves are rare, even a few false alarms outnumber the real thefts found. This is why results from different setups are best compared using AUC.
 
 ## The Final Detector over Five Runs
 
-A single training run can be lucky or unlucky, so the final detector was trained and tested five times with different random seeds. Each run used a different random sample of honest customers, a different split of the data and different starting weights for the network. Table 3 gives the average and spread of the five runs.
+A single training run can be lucky or unlucky, so the final detector was trained and tested five times with different random seeds. Each run used a different random sample of honest customers, a different split of the data and different starting weights for the network. Table 4 gives the average and spread of the five runs.
 
-**Table 3.** Test results over five runs (average ± standard deviation).
+**Table 4.** Test results over five runs (average ± standard deviation).
 
 | Model | Accuracy | F1 | Precision | Recall | AUC | MCC |
 |---|---|---|---|---|---|---|
@@ -127,9 +157,9 @@ Figure 5 breaks this down. Of the 723 thieves, 605 were flagged and 118 were mis
 
 ## Explanation Quality
 
-The explanation side of the system went through several rounds of testing, with 20 flagged customers per round. Every explanation was checked automatically, and samples were also read by hand. Table 4 shows how each change fixed a problem the previous version let through.
+The explanation side of the system went through several rounds of testing, with 20 flagged customers per round. Every explanation was checked automatically, and samples were also read by hand. Table 5 shows how each change fixed a problem the previous version let through.
 
-**Table 4.** How the explanations improved (20 flagged customers per round).
+**Table 5.** How the explanations improved (20 flagged customers per round).
 
 | Version | Language model | Explanations kept | Main problem found |
 |---|---|---|---|
@@ -138,11 +168,11 @@ The explanation side of the system went through several rounds of testing, with 
 | "More/less" written into the facts | TinyLlama-1.1B | 19/20, but 14 had a number under the wrong label | Correct numbers attached to the wrong description |
 | Same prompt and checks | Qwen2.5-1.5B | 12/20, 1 with a wrong label | Wrote dates without the year |
 | Label checks and a retry that explains the rejection | Qwen2.5-1.5B | 11/20, then 16/20 once "significantly" was allowed for gaps of 10% or more | All kept explanations checked by hand and correct |
-| Final version: flag strength, honest weak cases | Qwen2.5-1.5B | 18/20 on confident flags | See Table 5 |
+| Final version: flag strength, honest weak cases | Qwen2.5-1.5B | 18/20 on confident flags | See Table 6 |
 
 The first version showed why the guardrails are needed. It passed the number checks on 95% of first attempts, yet none of its explanations could be used. They described the structure of the data file and made up details, such as a customer living in New York, that a number check cannot catch.
 
-The comparison between TinyLlama and Qwen settled the choice of model. With the same instructions and checks, TinyLlama wrote fluent text, but 14 of its 19 kept explanations placed a correct number under the wrong label. For example, it wrote "In the last 90 days they used 156.13 kWh a day", when 156.13 kWh was the customer's overall average. Qwen made this mistake in 1 of 12 kept explanations. A reader has no way to catch an error like this, so Qwen2.5-1.5B replaced TinyLlama. TinyLlama had been used at the start because earlier LLM-based theft detection work used it [[4]]{.mark}.
+The comparison between TinyLlama and Qwen settled the choice of model. With the same instructions and checks, TinyLlama wrote fluent text, but 14 of its 19 kept explanations placed a correct number under the wrong label. For example, it wrote "In the last 90 days they used 156.13 kWh a day", when 156.13 kWh was the customer's overall average. Qwen made this mistake in 1 of 12 kept explanations. A reader has no way to catch an error like this, so Qwen2.5-1.5B replaced TinyLlama. TinyLlama had been used at the start because earlier LLM-based theft detection work used it [[6]]{.mark}.
 
 A detector that only explains its confident decisions well is not enough, so the final version was tested on three groups of 20 flagged customers:
 
@@ -150,7 +180,7 @@ A detector that only explains its confident decisions well is not enough, so the
 - borderline flags just above the threshold;
 - false alarms, where honest customers were flagged.
 
-**Table 5.** Final explanation results by group (Qwen2.5-1.5B).
+**Table 6.** Final explanation results by group (Qwen2.5-1.5B).
 
 | Group | Real thieves | Written by the LLM | Passed first try | Reading level (Flesch / grade) | Named periods confirmed | Named warning signs confirmed |
 |---|---|---|---|---|---|---|
@@ -175,7 +205,7 @@ The LLM's explanations averaged a Flesch Reading Ease of 68.6, about an 8th grad
 These results come with a few limitations:
 
 - **Missing readings:** filled by straight-line interpolation rather than the Random Forest/Prophet method used before, because of the compute limits described in the methodology.
-- **The paper's LSTM:** trained for only one epoch, so Table 1 shows that it can learn, not how well.
+- **The paper's LSTM:** trained for only one epoch, so Table 2 shows that it can learn, not how well.
 - **Flag-strength rates:** the weak, moderate and strong rates were measured on a balanced set. Where theft is rarer, fewer flags of each strength would be real theft.
 - **Dataset bias:** many of the most confident flags were very large consumers, which may reflect how the SGCC labels were assigned rather than how theft looks everywhere.
 - **No human testing:** the explanations have not yet been tested with real investigators, and all results come from a single dataset.
@@ -190,9 +220,13 @@ These results come with a few limitations:
 
 [[2] henryRDlab, "ElectricityTheftDetection" (SGCC dataset), GitHub. [Online]. Available: https://github.com/henryRDlab/ElectricityTheftDetection]{.mark}
 
-[[3] N. M. Elshennawy, D. M. Ibrahim and A. M. Gab Allah, "An efficient electricity theft detection based on deep learning," *Scientific Reports*, vol. 15, art. no. 12866, 2025, doi: 10.1038/s41598-025-93140-z.]{.mark}
+[3] I. Petrlik, P. Lezama, C. Rodriguez, R. Inquilla, J. E. Reyna-González and R. Esparza, "Electricity theft detection using machine learning," *International Journal of Advanced Computer Science and Applications*, vol. 13, no. 12, pp. 420–425, 2022.
 
-[[4] Alkhanafseh et al., "LLM-Based Electricity Theft Detection," in *Proc. IEEE Texas Power and Energy Conference (TPEC)*, 2026. *(Complete the author list and pages from the PDF.)*]{.mark}
+[4] Pamir, N. Javaid, M. U. Javed, M. Abou Houran, A. M. Almasoud and M. Imran, "Electricity theft detection for energy optimization using deep learning models," *Energy Science & Engineering*, vol. 11, no. 10, pp. 3575–3596, 2023, doi: 10.1002/ese3.1541.
+
+[[5] N. M. Elshennawy, D. M. Ibrahim and A. M. Gab Allah, "An efficient electricity theft detection based on deep learning," *Scientific Reports*, vol. 15, art. no. 12866, 2025, doi: 10.1038/s41598-025-93140-z.]{.mark}
+
+[6] Y. Alkhanafseh, T. C. Akinci, Y. Bicen, A. A. Martinez-Morales, S. Seker and S. Ekici, "LLM-based electricity theft detection," in *Proc. 2026 IEEE Texas Power and Energy Conference (TPEC)*, 2026, doi: 10.1109/TPEC67884.2026.11513063.
 
 ---
 
@@ -215,3 +249,5 @@ These results come with a few limitations:
 15. **"ensure the LLM cannot hallucinate results to fit accuracy and F1 quotas" → reworded (factual fix):** the LLM never affects accuracy or F1. What the measures ensure is that explanations stay faithful and the LLM cannot change the decision.
 16. **"with 15 GB of RAM" added** to the sandbox description.
 17. **Added:** placeholder headings for Abstract and Conclusion, figure placeholders in the Methodology, and references [2]–[4].
+18. **Related Work written** from the four papers you supplied: one subsection per paper, a short summary and a comparison table (Table 1). Your two opening sentences are kept as they were.
+19. **Numbering:** references are now numbered by first appearance, so Elshennawy et al. moved from [3] to [5] and Alkhanafseh et al. from [4] to [6]; the citations in Experiments and Results were updated. Petrlik et al. [3] and Pamir et al. [4] were added, and the author list for [6] is now complete. The results tables are now Tables 2–6 because Table 1 is the related-work comparison.
